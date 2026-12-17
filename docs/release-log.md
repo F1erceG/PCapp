@@ -12,5 +12,7 @@
 | Icons | Decoded eight sizes for each sampled icon. Tested 49 extension registrations, switching palettes, repeated application and restoration against isolated registry keys. |
 | Explorer | Tested shared blur settings, A-Z sorting, reapplication and restore in isolated settings. Actual glass requires the Windhawk mods. |
 | Organize | Checked fresh install, redirected library folders, duplicate destinations, icon changes before and after organizing, custom icon preservation and undo. |
+| Public release | An isolated older test installation downloaded v1.0.0 from GitHub without credentials. All 112 application files matched the release and the selected theme survived. A second check skipped the download. |
+| Shared glass | Confirmed all nine themes use one set of presets for Explorer, Start, notifications, taskbar and flyouts. |
 
 This log contains test results only. Local scan details, screenshots, hardware information and personal files are excluded.
