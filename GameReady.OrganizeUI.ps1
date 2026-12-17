@@ -1,11 +1,12 @@
 ﻿# Organize tab (dot-sourced by GameReady.ps1): preview, tick, green button, journaled + undoable.
 Import-Module (Join-Path $here 'GameReady.Organize.psm1') -DisableNameChecking
+Import-Module (Join-Path $here 'GameReady.Downloads.psm1') -DisableNameChecking
 
 $ui.OrgDeskBtn.Content = 'Desktop'
 $ui.OrgDlBtn.Content = 'Downloads'
 $ui.OrgColorBtn.Content = 'Folder colors'
 $ui.OrgUndoBtn.Content = 'Undo last'
-$script:orgActions = 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn', 'OrgUndoBtn'
+$script:orgActions = 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn', 'OrgUndoBtn', 'AutoDownloadsChk', 'UndoDownloadsBtn'
 foreach ($key in 'OrgDeskBtn','OrgDlBtn','OrgColorBtn','OrgAllBtn') {
     $ui[$key].ToolTip = 'Preview only. Review the list before choosing Organize.'
 }
@@ -68,10 +69,54 @@ $ui.OrgUndoBtn.Add_Click({
     if (-not (Confirm-GR 'Undo the last organize run (moves items back, removes the folder icons it added)?')) { return }
     foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $false }
     $ui.OrgGoBtn.Visibility = 'Collapsed'
-    Start-GRWork -Label 'undoing last organize' -Modules 'Organize' -Unlock $script:orgActions -Script { Undo-GROrganize } -OnDone {
+    Start-GRWork -Label 'undoing last organize' -Modules 'Organize','Downloads' -Unlock $script:orgActions -Script { Invoke-GRWithoutWatcher { Undo-GROrganize } } -OnDone {
         param($res)
         foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $true }
         $orgRows.Clear(); Update-GROrgTotal
         [GRMsg]::Show("Reversed $($res | Select-Object -Last 1) changes. Files already at their original paths were left alone.") | Out-Null
     }
 })
+
+function Show-GRDownloadsState($State) {
+    $ui.AutoDownloadsChk.IsChecked = [bool]$State.Enabled
+    $ui.DownloadsStatus.Text = $State.Message
+}
+function Start-GRDownloadsChange([bool]$Undo) {
+    $on = [bool]$ui.AutoDownloadsChk.IsChecked
+    foreach ($key in $script:orgActions) { $ui[$key].IsEnabled = $false }
+    Update-GROrgTotal
+    $ui.DownloadsStatus.Text = 'Updating...'
+    Start-GRWork -Modules 'Downloads' -Unlock $script:orgActions -Label 'automatic Downloads sorting' -Script {
+        param($undo,$enable)
+        if ($undo) {
+            $message = Undo-GRDownloadBatch
+            $state = Get-GRDownloadState
+            $state.Message = $message
+            $state
+        } else { Set-GRDownloadWatcher $enable }
+    } -Arguments @($Undo,$on) -OnDone {
+        param($res)
+        Show-GRDownloadsState $res[-1]
+        foreach ($key in $script:orgActions) { $ui[$key].IsEnabled = $true }
+        $orgRows.Clear(); Update-GROrgTotal
+    } -OnError {
+        Show-GRDownloadsState (Get-GRDownloadState)
+        $ui.DownloadsStatus.Text = 'Could not change Downloads sorting. See Log.'
+        Update-GROrgTotal
+    }
+}
+$ui.AutoDownloadsChk.Add_Click({
+    if ($ui.AutoDownloadsChk.IsChecked -and -not (Confirm-GR 'Sort new downloads by file type after they finish? This runs at sign-in and while PC Tuner is closed. Existing files, folders and name conflicts stay in place. Turn this off here at any time.')) {
+        $ui.AutoDownloadsChk.IsChecked = $false
+        return
+    }
+    Start-GRDownloadsChange $false
+})
+$ui.UndoDownloadsBtn.Add_Click({
+    if (Confirm-GR 'Return the last automatically sorted batch to Downloads? Changed files and name conflicts stay in place.') { Start-GRDownloadsChange $true }
+})
+if (-not $selfTest -and $isAdmin) {
+    try { Sync-GRDownloadWatcher }
+    catch { Write-GRLog "Downloads watcher unavailable: $_" | Out-Null }
+}
+Show-GRDownloadsState (Get-GRDownloadState)

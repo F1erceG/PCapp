@@ -35,18 +35,27 @@ function Test-GRUnavailable($Item) {
     $false
 }
 
+# Shared by manual organizing and the optional Downloads watcher.
+$script:FileTypes = @{}
+foreach ($group in @(
+    'Documents:pdf doc docx xls xlsx xlsm ppt pptx txt rtf odt ods odp csv tsv md epub pages numbers'
+    'Pictures:jpg jpeg jfif png heic heif avif raf gif bmp tif tiff webp svg raw cr2 cr3 nef dng arw orf rw2'
+    'Videos:mp4 mov mkv avi m4v webm wmv mpg mpeg mts m2ts flv 3gp'
+    'Music:mp3 wav flac aac ogg opus m4a wma aif aiff mid midi'
+    'Installers:exe msi msix msixbundle appx appxbundle msu cab iso'
+    'Mobile Devices:ipa apk aab apks xapk deb'
+    'Archives:zip 7z rar tar gz bz2 xz tgz zst'
+    'Dev:bat cmd ps1 py js ts sh'
+)) {
+    $category,$types = $group.Split(':')
+    foreach ($extension in $types.Split(' ')) { $script:FileTypes[".$extension"] = $category }
+}
 function Get-GRFileCategory([string]$Extension) {
-    switch -Regex ($Extension) {
-        '^\.(pdf|docx?|xlsx?|xlsm|pptx?|txt|rtf|od[tsp]|csv|tsv|md|epub|pages|numbers|ods)$' { return 'Documents' }
-        '^\.(jpe?g|jfif|png|heic|heif|avif|raf|gif|bmp|tiff?|webp|svg|raw|cr[23]|nef|dng|arw|orf|rw2)$' { return 'Pictures' }
-        '^\.(mp4|mov|mkv|avi|m4v|webm|wmv|mpg|mpeg|mts|m2ts|flv|3gp)$' { return 'Videos' }
-        '^\.(mp3|wav|flac|aac|ogg|opus|m4a|wma|aiff?|mid|midi)$' { return 'Music' }
-        '^\.(exe|msi|msix|msixbundle|appx|appxbundle|msu|cab|iso)$' { return 'Installers' }
-        '^\.(ipa|apk|aab|apks|xapk|deb)$' { return 'Mobile Devices' }
-        '^\.(zip|7z|rar|tar|gz|bz2|xz|tgz|zst)$' { return 'Archives' }
-        '^\.(bat|cmd|ps1|py|js|ts|sh)$' { return 'Dev' }
-    }
+    if ($script:FileTypes[$Extension]) { return $script:FileTypes[$Extension] }
     'Other'
+}
+function Get-GRDownloadTypes {
+    $script:FileTypes.Clone()
 }
 
 function New-GRPlanRow($Action, $Source, $Dest, $Category, $Why, [bool]$Default = $true) {

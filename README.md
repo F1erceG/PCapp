@@ -24,6 +24,8 @@ Every theme uses the same transparency settings for the taskbar, Start, notifica
 
 ## Organize
 
+- **Auto-sort new downloads** is optional on each PC. When enabled, a small background helper starts at sign-in and runs at below-normal priority even with PC Tuner closed. It listens for new files in the top level of the local Downloads folder and groups them by type after two stable checks, normally within 10 seconds. Files move inside Downloads, so a browser's original download link may point to the old path.
+- **Undo auto-sort** returns the last batch. Changed files and name conflicts stay in place. Turn off the checkbox to stop the helper and remove its sign-in task. Existing downloads, subfolders, scripts, unknown formats, links and online-only files are excluded from automatic sorting. Use **Downloads** to preview files left behind.
 - **Apply icons & A-Z** changes eligible folder icons, registers icons for 49 file extensions and sorts standard Explorer folder views by name. It leaves files in place. Use **Restore icons & order** to restore the saved settings.
 - **Preview everything** lists proposed moves and additional folder colors. It uses Windows library paths, including relocated folders. Document and media sorting is opt-in. Confirm the selected actions and use **Undo last** to reverse the last run.
 - **Find duplicates** compares local files in Desktop, Documents, Downloads, Pictures, Music and Videos by size and SHA-256. Review matches before recycling. Hidden, offline, linked and protected paths may be skipped.

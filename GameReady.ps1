@@ -251,6 +251,12 @@ Import-Module (Join-Path $here 'GameReady.Core.psm1') -Force -DisableNameCheckin
             <Button Name="FindDuplicatesBtn" Content="Find duplicates"/>
             <TextBlock Name="IconsResult" VerticalAlignment="Center" Foreground="{DynamicResource GRBright}" TextWrapping="Wrap" Text="Applies your theme colors without moving files."/>
           </WrapPanel>
+          <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <CheckBox Name="AutoDownloadsChk" Content="Auto-sort new downloads" VerticalAlignment="Center" Margin="2,0,16,0"
+                ToolTip="Wait for new files to finish, then move them to folders inside Downloads. Existing files, folders and name conflicts stay put."/>
+            <Button Name="UndoDownloadsBtn" Content="Undo auto-sort" ToolTip="Put the last automatic batch back in Downloads."/>
+            <TextBlock Name="DownloadsStatus" VerticalAlignment="Center" Margin="6,0,0,0" TextWrapping="Wrap" Foreground="{DynamicResource GRBright}"/>
+          </WrapPanel>
           <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#AAAAAA" Margin="0,6,0,0"
             Text="Preview everything includes Desktop, Downloads, Documents, Pictures, Videos and folder colors. Select the moves you want, then click Organize. Existing names are preserved. Undo reverses the last run."/>
           <DataGrid Name="OrgGrid">

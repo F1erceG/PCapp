@@ -1,5 +1,11 @@
 # Release history
 
+## v1.0.2 (2026-12-17)
+
+- Added **Auto-sort new downloads** under **Organize**. Enable it separately on each PC. The lightweight helper sleeps while idle, groups arrivals and checks for unfinished transfers.
+- Added **Undo auto-sort** with its own local history. Existing names are preserved. New category folders use the current theme's icons.
+- Turning the option off stops the helper and removes its sign-in task.
+
 ## v1.0.1 (2026-12-17)
 
 PC Tuner 1.0.0 checks for this update on launch. For a fresh installation, extract **PC-Tuner-portable.zip** and run **Install PC Tuner.cmd**.

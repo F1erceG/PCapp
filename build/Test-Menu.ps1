@@ -69,6 +69,17 @@ function Get-GROrganizePlan($which) {
 }
 function Invoke-GROrganize($Rows) { Write-GRLog "organize $($Rows[0].Source) to $($Rows[0].Dest)"; $Rows.Count }
 function Undo-GROrganize { Write-GRLog 'undo organize'; 1 }
+function Invoke-GRWithoutWatcher($Work) { & $Work }
+function Get-GRDownloadState {
+    $enabled = [IO.File]::Exists((Join-Path $PSScriptRoot 'auto-on'))
+    [pscustomobject]@{ Enabled=$enabled; Running=$enabled; Message='fixture' }
+}
+function Set-GRDownloadWatcher($On) {
+    $file = Join-Path $PSScriptRoot 'auto-on'
+    if ($On) { [IO.File]::WriteAllText($file,'test') } else { [IO.File]::Delete($file) }
+    Get-GRDownloadState
+}
+function Undo-GRDownloadBatch { 'Undo fixture' }
 function Set-GRExplorerLook([switch]$Restore) { "mock explorer $([bool]$Restore)" }
 function Get-GRTuningStatus { [pscustomobject]@{ Item='Reset available'; Status='Stock'; Detail='Fixture'; CanReset=$true; CanRestore=$true; Profile1=$false } }
 function Set-GRTuningStock {
@@ -181,7 +192,7 @@ try {
     # Match each stub to the module that defines that API. A missing worker import
     # must fail the smoke test instead of accidentally resolving a catch-all stub.
     $moduleFor = @{}
-    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize') {
+    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize','Downloads') {
         $filename = "GameReady.$mod.psm1"
         $moduleText = [IO.File]::ReadAllText((Join-Path $sourceRoot $filename))
         foreach ($match in [regex]::Matches($moduleText,'(?im)^function\s+([\w-]+)\b')) {
@@ -305,6 +316,15 @@ try {
     Invoke-MenuButton DrvScanBtn
     Assert-Menu ($wuRows.Count -eq 1 -and $ui.DrvGoBtn.IsVisible) 'Driver rescan failed to recover'
     Select-MenuTab 2
+    Assert-Menu (-not $ui.AutoDownloadsChk.IsChecked) 'Automatic sorting enabled without opt-in'
+    Invoke-MenuButton AutoDownloadsChk No
+    Assert-Menu (-not $ui.AutoDownloadsChk.IsChecked) 'Cancellation left automatic sorting on'
+    Invoke-MenuButton AutoDownloadsChk
+    Assert-Menu ($ui.AutoDownloadsChk.IsChecked -and (Get-GRDownloadState).Enabled) 'Auto-sort did not enable'
+    Invoke-MenuButton UndoDownloadsBtn
+    Assert-Menu ($ui.DownloadsStatus.Text -eq 'Undo fixture' -and $ui.AutoDownloadsChk.IsChecked) 'Automatic undo status'
+    Invoke-MenuButton AutoDownloadsChk
+    Assert-Menu (-not (Get-GRDownloadState).Enabled) 'Auto-sort did not disable'
     foreach ($key in 'OrgDeskBtn','OrgDlBtn','OrgColorBtn','OrgAllBtn') {
         Invoke-MenuButton $key
         Assert-Menu ($orgRows.Count -eq 2 -and $orgRows[0].CategoryIcon -and $ui.OrgGoBtn.IsVisible) 'Preview or category icon missing'
