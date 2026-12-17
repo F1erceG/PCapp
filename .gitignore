@@ -43,6 +43,12 @@
 !/build/Publish-Release.ps1
 !/build/Test-Release.ps1
 !/build/Test-Explorer.ps1
+!/build/Test-Menu.ps1
+!/build/Test-Organizer.ps1
+!/build/Test-Cleanup.ps1
+!/build/Test-Waste.ps1
+!/build/Test-Drivers.ps1
+!/build/Test-Tuning.ps1
 !/docs/
 /docs/*
 !/docs/themes.jpg

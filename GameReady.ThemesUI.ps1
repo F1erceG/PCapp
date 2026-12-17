@@ -37,14 +37,20 @@ function Show-GRModHelp($Status) {
     if ($Status.Exe) { Start-Process $Status.Exe }
 }
 
+function Set-GRThemeEnabled([bool]$Enabled) {
+    $ui.ThemeCards.IsEnabled = $Enabled
+    $ui.ThemeDefaultBtn.IsEnabled = $Enabled
+}
 function Start-GRThemeApply([string]$Name) {
     # first run on a PC without Windhawk: offer to install it (themes still work without it, just without the glass effects)
     $wh = Get-GRWindhawkStatus
     if (-not $wh.Installed -and -not $script:whAsked) {
         $script:whAsked = $true
         if (Confirm-GR "The see-through taskbar, Start menu, pop-ups and File Explorer need the free app Windhawk, which isn't installed.`n`nInstall Windhawk now? (No = apply the theme without those effects)") {
-            Start-GRWork -Label 'installing Windhawk' -Script { Install-GRWindhawk } -OnDone {
+            Set-GRThemeEnabled $false
+            Start-GRWork -Modules 'Themes' -Unlock 'ThemeCards','ThemeDefaultBtn' -Label 'installing Windhawk' -Script { Install-GRWindhawk } -OnDone {
                 param($res)
+                Set-GRThemeEnabled $true
                 if (($res | Select-Object -Last 1) -eq 'ok') { Show-GRModHelp (Get-GRWindhawkStatus) }
                 else { [GRMsg]::Show('Windhawk could not be installed automatically. Get it from windhawk.net, then apply the theme again.') | Out-Null; Start-Process 'https://windhawk.net' }
             }
@@ -53,10 +59,10 @@ function Start-GRThemeApply([string]$Name) {
     }
     elseif ($wh.Installed -and $wh.Missing -and -not $script:modsShown) { $script:modsShown = $true; Show-GRModHelp $wh; return }
     if (-not (Confirm-GR "Apply $Name, including file and folder icons and A-Z sorting?`n`nExplorer restarts and open folder windows close. Your files stay in place.")) { return }
-    foreach ($c in $ui.ThemeCards.Children) { $c.IsEnabled = $false }; $ui.ThemeDefaultBtn.IsEnabled = $false
-    Start-GRWork -Label "theme: $Name" -Script { param($n) Set-GRTheme -Name $n } -Arguments @($Name) -OnDone {
+    Set-GRThemeEnabled $false
+    Start-GRWork -Modules 'Themes' -Unlock 'ThemeCards','ThemeDefaultBtn' -Label "theme: $Name" -Script { param($n) Set-GRTheme -Name $n } -Arguments @($Name) -OnDone {
         param($res)
-        foreach ($c in $ui.ThemeCards.Children) { $c.IsEnabled = $true }; $ui.ThemeDefaultBtn.IsEnabled = $true
+        Set-GRThemeEnabled $true
         Update-GRThemeStatus
     }
 }
@@ -94,7 +100,7 @@ foreach ($t in Get-GRThemeList) {
 
 $ui.ThemeDefaultBtn.Add_Click({
     if (-not (Confirm-GR "Put back your original Windows look (wallpaper, colors, taskbar, Recycle Bin, folder colors, Terminal)?`n`nExplorer restarts at the end.")) { return }
-    $ui.ThemeDefaultBtn.IsEnabled = $false
-    Start-GRWork -Label 'theme: Windows default' -Script { Restore-GRTheme } -OnDone { param($res) $ui.ThemeDefaultBtn.IsEnabled = $true; Update-GRThemeStatus }
+    Set-GRThemeEnabled $false
+    Start-GRWork -Modules 'Themes' -Unlock 'ThemeCards','ThemeDefaultBtn' -Label 'theme: Windows default' -Script { Restore-GRTheme } -OnDone { param($res) Set-GRThemeEnabled $true; Update-GRThemeStatus }
 })
 Update-GRThemeStatus

@@ -1,55 +1,115 @@
-﻿# GameReady waste finder: duplicate files (by content hash), games installed twice, and leftover installers/folders.
-# Read-only. Deletion happens only through Remove-GRWasteItems after the user confirms the exact list.
+﻿# PC Tuner waste finder. Scans are read-only. Actions always recheck their targets.
 Import-Module (Join-Path $PSScriptRoot 'GameReady.Core.psm1') -DisableNameChecking
 
-function Get-GRFileHash {
-    param([string]$Path, [int]$PartialBytes = 0)
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-    try {
-        if ($PartialBytes -gt 0) {
-            $buf = New-Object byte[] ([math]::Min($PartialBytes, $fs.Length))
-            [void]$fs.Read($buf, 0, $buf.Length)
-            [BitConverter]::ToString($sha.ComputeHash($buf))
-        } else { [BitConverter]::ToString($sha.ComputeHash($fs)) }
-    } finally { $fs.Dispose(); $sha.Dispose() }
+function Get-GRWasteLibraries {
+    if (Get-Command Get-GRLibraryFolders -CommandType Function -ErrorAction SilentlyContinue) { return Get-GRLibraryFolders }
+    $dirs = @{}
+    foreach ($pair in @(@('DesktopDirectory','Desktop'),@('MyDocuments','Documents'),@('MyPictures','Photos'),@('MyVideos','Videos'),@('MyMusic','Music'))) {
+        $path = [Environment]::GetFolderPath($pair[0], 'DoNotVerify')
+        if ($path) { $dirs[$path] = $pair[1] }
+    }
+    $download = [Microsoft.Win32.Registry]::GetValue('HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders', '{374DE290-123F-4565-9164-39C4925E467B}', '')
+    if (-not $download) { $download = Join-Path $env:USERPROFILE Downloads }
+    $dirs[$download] = 'Downloads'
+    $dirs
 }
 
-function Find-GRDuplicateFiles {
-    # Groups identical files: same size, then same first 1 MB, then same full SHA-256.
-    param([string[]]$Roots, [long]$MinSize = 1MB, [string[]]$ExcludeLike = @())
+function Test-GRProtectedPath([string]$Path, [switch]$ScanParent) {
+    if (-not $Path -or $Path -notmatch '^[a-z]:\\' -or $Path.Substring(2).Contains(':')) { return $true }
+    try { $p = [IO.Path]::GetFullPath($Path).TrimEnd('\') } catch { return $true }
+    if ($p.Length -lt 4) { return $true }
+    if ($p -eq $PSScriptRoot -or $p.StartsWith("$PSScriptRoot\", [StringComparison]::OrdinalIgnoreCase) -or
+        (-not $ScanParent -and $PSScriptRoot.StartsWith("$p\", [StringComparison]::OrdinalIgnoreCase))) { return $true }
+    if ($p -match '\\(\.git|\.svn|node_modules|\.venv|\.ssh|\.gnupg|\.codex|PC Tuner( Publisher)?|GameReady|OrganizeJournal|Windows(\.old)?|WindowsApps|Recovery|System Volume Information|\$Recycle\.Bin)(\\|$)') { return $true }
+    if ($p -match '\\(DLCBuild|Unreal Projects|My Games|Mods?|[a-z0-9 _-]*mods|Vortex|Wabbajack|SaveGames?|GameSaves?|Saved Games|Saves?|SaveData|Profiles\\Saves|Saved\\(SaveGames?|Config)|[a-f0-9]{40})(\\|$)') { return $true }
+    if ($p -match '\\(desktop\.ini|Thumbs\.db|NTUSER\.DAT.*|.*\.(dpapi|pfx|pem|key|sav|crdownload|part|partial))$') { return $true }
+    $false
+}
+
+function Test-GRWasteAvailable([string]$Path) {
+    # Never traverse or clean a junction, a symbolic link or an offline cloud placeholder.
+    try {
+        $p = [IO.Path]::GetFullPath($Path)
+        while ($p -and $p.Length -gt 3) {
+            if ([IO.File]::GetAttributes($p) -band 0x441400) { return $false } # reparse, offline or recall
+            $p = [IO.Path]::GetDirectoryName($p)
+        }
+        $true
+    } catch { $false }
+}
+
+function Get-GRPersonalFiles {
+    param([string[]]$Roots, [long]$MinSize, [string[]]$ExcludeLike = @())
     $todo = New-Object 'System.Collections.Generic.Stack[string]'
     $seen = @{}
-    foreach ($r in $Roots) { if ($r) { $todo.Push($r) } }
-    $files = while ($todo.Count) {
-        $r = $todo.Pop()
-        if ($seen[$r] -or $r -eq $PSScriptRoot -or $r -match '\\(\.git|node_modules|\.venv|AppData)(\\|$)') { continue }
-        $seen[$r] = $true
-        if (-not [IO.Directory]::Exists($r)) { continue }
-        foreach ($item in Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue) {
-            if ($item.Attributes -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Offline -bor [IO.FileAttributes]::System)) { continue }
-            if ($item.PSIsContainer) { $todo.Push($item.FullName); continue }
-            if ($item.Length -lt $MinSize -or $item.Name -in 'desktop.ini','Thumbs.db') { continue }
-            $f = $item.FullName
-            if ($ExcludeLike -and ($ExcludeLike | Where-Object { $f -like $_ })) { continue }
+    foreach ($root in $Roots) {
+        if (-not $root -or $root -notmatch '^[a-z]:\\') { continue }
+        try { $dir = [IO.Path]::GetFullPath($root).TrimEnd('\') } catch { continue }
+        if ($dir.Length -gt 3 -and (Test-GRWasteAvailable $dir)) { $todo.Push($dir) }
+    }
+    while ($todo.Count) {
+        $dir = $todo.Pop()
+        if ($seen[$dir] -or $dir -match '\\(AppData|Program Files( \(x86\))?|ProgramData|steamapps|XboxGames)(\\|$)' -or (Test-GRProtectedPath $dir -ScanParent)) { continue }
+        $seen[$dir] = $true
+        if ($ExcludeLike -and ($ExcludeLike | Where-Object { $dir -like $_ })) { continue }
+        try {
+            if ([IO.File]::GetAttributes($dir) -band 0x441406) { continue }
+            $items = [IO.DirectoryInfo]::new($dir).GetFileSystemInfos()
+        } catch { continue }
+        foreach ($item in $items) {
+            if ($item.Attributes -band 0x441406) { continue } # also skip hidden and system entries
+            if ($item -is [IO.DirectoryInfo]) { $todo.Push($item.FullName); continue }
+            if ($item.Length -lt $MinSize -or (Test-GRProtectedPath $item.FullName)) { continue }
+            if ($ExcludeLike -and ($ExcludeLike | Where-Object { $item.FullName -like $_ })) { continue }
             $item
         }
     }
-    $groups = @()
-    foreach ($sizeGroup in ($files | Group-Object Length | Where-Object Count -gt 1)) {
+}
+
+function Get-GRFileHash {
+    param([string]$Path, [int]$PartialBytes = 0)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fs = $null
+    try {
+        $fs = [IO.File]::Open($Path, 'Open', 'Read', 'Read')
+        if ($PartialBytes -gt 0) {
+            $buf = New-Object byte[] ([math]::Min([long]$PartialBytes, $fs.Length))
+            $count = 0
+            while ($count -lt $buf.Length) {
+                $read = $fs.Read($buf, $count, $buf.Length - $count)
+                if (-not $read) { throw 'File changed during scan' }
+                $count += $read
+            }
+            [BitConverter]::ToString($sha.ComputeHash($buf))
+        } else { [BitConverter]::ToString($sha.ComputeHash($fs)) }
+    } finally { if ($fs) { $fs.Dispose() }; $sha.Dispose() }
+}
+
+function Find-GRDuplicateFiles {
+    param([string[]]$Roots, [long]$MinSize = 1MB, [string[]]$ExcludeLike = @())
+    $libraries = Get-GRWasteLibraries
+    $downloads = $libraries.Keys | Where-Object { $libraries[$_] -eq 'Downloads' } | Select-Object -First 1
+    $files = Get-GRPersonalFiles -Roots $Roots -MinSize ([math]::Max(1L,$MinSize)) -ExcludeLike $ExcludeLike
+    $groups = foreach ($sizeGroup in ($files | Group-Object Length | Where-Object Count -gt 1)) {
+        # Files up to a megabyte need only one hash. Larger files use a prefix filter first.
         $partial = $sizeGroup.Group | ForEach-Object {
-            try { [pscustomobject]@{ File = $_; Key = Get-GRFileHash $_.FullName -PartialBytes 1MB } } catch { }
+            try {
+                if ((Get-Item -LiteralPath $_.FullName -Force -ErrorAction Stop).LinkType) { return }
+                [pscustomobject]@{ File = $_; Key = Get-GRFileHash $_.FullName -PartialBytes 1MB }
+            } catch { }
         } | Group-Object Key | Where-Object Count -gt 1
         foreach ($pg in $partial) {
             $full = $pg.Group | ForEach-Object {
-                try { [pscustomobject]@{ File = $_.File; Key = Get-GRFileHash $_.File.FullName } } catch { }
+                try {
+                    if ($_.File.Length -le 1MB) { $_ }
+                    else { [pscustomobject]@{ File = $_.File; Key = Get-GRFileHash $_.File.FullName } }
+                } catch { }
             } | Group-Object Key | Where-Object Count -gt 1
             foreach ($fg in $full) {
-                # keep the oldest copy, offer the others
-                # keep copies outside Downloads (Desktop/Pictures/Documents) first, then the oldest
-                $sorted = @($fg.Group | ForEach-Object File |
-                    Sort-Object @{ e = { if ($_.FullName -like '*\Downloads\*') { 1 } else { 0 } } }, CreationTime)
-                $groups += [pscustomobject]@{
+                $sorted = @($fg.Group | ForEach-Object File | Sort-Object @{
+                    e = { if ($_.FullName.StartsWith("$downloads\", [StringComparison]::OrdinalIgnoreCase) -or $_.FullName -match '\\Downloads\\') { 1 } else { 0 } }
+                }, CreationTimeUtc, FullName)
+                [pscustomobject]@{
                     Keep = $sorted[0].FullName; Duplicates = @($sorted | Select-Object -Skip 1 | ForEach-Object FullName)
                     EachBytes = $sorted[0].Length; WastedBytes = $sorted[0].Length * ($sorted.Count - 1)
                 }
@@ -63,10 +123,10 @@ function Find-GRDuplicateGames {
     # Same game folder name in more than one game library (Steam libraries, XboxGames, drive roots).
     $libs = @(Get-GRSteamLibraries | ForEach-Object { Join-Path $_ 'steamapps\common' })
     foreach ($d in Get-GRFixedDriveLetters) { $libs += "$d`:\XboxGames"; $libs += "$d`:\Program Files\Epic Games" }
-    $entries = foreach ($l in $libs) {
-        if (Test-Path -LiteralPath $l) {
+    $entries = foreach ($l in ($libs | Sort-Object -Unique)) {
+        if (Test-GRWasteAvailable $l) {
             Get-ChildItem -LiteralPath $l -Directory -Force -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -notin 'Steamworks Shared', 'GameSave' } |
+                Where-Object { $_.Name -notin 'Steamworks Shared', 'GameSave' -and -not ($_.Attributes -band 0x441406) } |
                 ForEach-Object { [pscustomobject]@{ Name = $_.Name; Path = $_.FullName } }
         }
     }
@@ -77,216 +137,171 @@ function Find-GRDuplicateGames {
 }
 
 function Find-GRLeftovers {
-    # Large installers/archives in Downloads and Desktop, plus known leftover folders on drive roots.
-    $rows = @()
-    foreach ($dir in "$env:USERPROFILE\Downloads", "$env:USERPROFILE\Desktop") {
-        Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -in '.exe', '.msi', '.zip', '.7z', '.rar', '.iso' -and $_.Length -ge 20MB } |
-            ForEach-Object { $rows += [pscustomobject]@{ Path = $_.FullName; Bytes = $_.Length; Modified = $_.LastWriteTime.ToString('yyyy-MM-dd')
-                Why = 'Installer/archive in ' + (Split-Path $dir -Leaf) + ' - usually not needed once installed or extracted' } }
+    $libs = Get-GRWasteLibraries
+    $roots = @($libs.Keys | Where-Object { $libs[$_] -in 'Downloads','Desktop' })
+    foreach ($item in Get-GRPersonalFiles -Roots $roots -MinSize 20MB) {
+        if ($item.Extension -notin '.exe','.msi','.zip','.7z','.rar','.iso') { continue }
+        [pscustomobject]@{ Path=$item.FullName; Bytes=$item.Length; Modified=$item.LastWriteTime.ToString('yyyy-MM-dd') }
     }
-    $known = @{
-        'C:\Drivers'   = 'Lenovo/OEM driver installer files extracted here; the drivers stay installed if this folder is removed - check the dates first'
-        'C:\DLCBuild'  = 'Unknown folder on drive root - check what it is before deleting'
-        'C:\$SysReset' = 'Logs from a previous Windows reset'
-        'C:\Windows.old' = 'Previous Windows installation (removable via Disk Cleanup)'
-    }
-    foreach ($k in $known.Keys) {
-        if (Test-Path -LiteralPath $k) {
-            $item = Get-Item -LiteralPath $k -Force
-            $rows += [pscustomobject]@{ Path = $k; Bytes = (Get-GRDirectorySizeFast $k); Modified = $item.LastWriteTime.ToString('yyyy-MM-dd'); Why = $known[$k] }
-        }
-    }
-    $rows | Sort-Object Bytes -Descending
 }
 
-function Get-GRSteamInstalledDirs {
-    # installdir of every game Steam has an appmanifest for (i.e. Steam considers it installed).
+function Get-GRSteamManifest {
     foreach ($lib in Get-GRSteamLibraries) {
-        Get-ChildItem -LiteralPath (Join-Path $lib 'steamapps') -Filter 'appmanifest_*.acf' -ErrorAction SilentlyContinue |
-            ForEach-Object { (Select-String -LiteralPath $_.FullName -Pattern '"installdir"\s+"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value }
+        $base = Join-Path $lib 'steamapps'
+        if (-not (Test-GRWasteAvailable $base)) { continue }
+        foreach ($file in Get-ChildItem -LiteralPath $base -Filter 'appmanifest_*.acf' -File -ErrorAction SilentlyContinue) {
+            if ($file.Name -notmatch '^appmanifest_([1-9][0-9]{0,9})\.acf$' -or ($file.Attributes -band 0x441406) -or $file.Length -gt 4MB) { continue }
+            $id = $Matches[1]
+            try {
+                $text = [IO.File]::ReadAllText($file.FullName)
+                if ($text -notmatch '"appid"\s+"([0-9]+)"' -or $Matches[1] -ne $id -or [long]$id -gt [uint32]::MaxValue) { continue }
+                $name = [regex]::Match($text, '"name"\s+"([^"]+)"').Groups[1].Value
+                $folder = [regex]::Match($text, '"installdir"\s+"([^"]+)"').Groups[1].Value
+                if (-not $name -or -not $folder -or $folder -match '[\\/:]|^\.+$') { continue }
+                $size = [long][regex]::Match($text, '"SizeOnDisk"\s+"(\d+)"').Groups[1].Value
+                $last = [long][regex]::Match($text, '"LastPlayed"\s+"(\d+)"').Groups[1].Value
+                [pscustomobject]@{ Id=$id; Name=$name; Library=$lib; Folder=$folder; Bytes=$size; LastPlayed=$last }
+            } catch { continue }
+        }
     }
 }
+
+function Get-GRSteamInstalledDirs { Get-GRSteamManifest | ForEach-Object Folder }
 
 function Get-GRWasteList {
-    # One row per deletable item. Default = pre-ticked (clear waste); others are the user's call.
     $rows = New-Object System.Collections.ArrayList
-    function Add-Row($Category, $Path, $Bytes, $Why, [bool]$Default) {
-        [void]$rows.Add([pscustomobject]@{ Category = $Category; Path = $Path; Bytes = [long]$Bytes; Why = $Why; Default = $Default; Kind = 'path'; Command = '' })
+    $reserved = @{}
+    function Add-Row($Category, $Path, $Bytes, $Why, $Kind, $Command = '') {
+        if ($reserved[$Path]) { return }
+        $reserved[$Path] = $true
+        [void]$rows.Add([pscustomobject]@{ Category=$Category; Path=$Path; Bytes=[long]$Bytes; Why=$Why; Default=$false; Kind=$Kind; Command=$Command })
     }
-    $u = $env:USERPROFILE
-
-    # Installers and archives in Downloads / Desktop
-    foreach ($l in Find-GRLeftovers) {
-        if (Test-GRProtectedPath $l.Path) { continue }
-        if ($l.Path -like "$u\Downloads\*" -or $l.Path -like "$u\Desktop\*") {
-            $isTopLevel = (Split-Path $l.Path -Parent) -in "$u\Downloads", "$u\Desktop"
-            $isInstaller = [IO.Path]::GetExtension($l.Path) -in '.exe', '.msi'
-            if ($isInstaller -and $isTopLevel) { Add-Row 'Possible installer' $l.Path $l.Bytes 'Check whether you still use this program or need its installer.' $false }
-            elseif ($isTopLevel) { Add-Row 'Archive' $l.Path $l.Bytes 'Archive in Downloads - may still be something you want.' $false }
-            else { Add-Row 'Inside a project/mod folder' $l.Path $l.Bytes 'Part of a folder you extracted or work in - left unticked.' $false }
-        } else {
-            switch ($l.Path) {
-                'C:\Drivers'   { Add-Row 'Driver files' $l.Path $l.Bytes $l.Why $false }
-                'C:\$SysReset' { }   # protected by Windows - cannot be deleted
-                'C:\DLCBuild'  { Add-Row 'Your project files' $l.Path $l.Bytes 'Unreal Engine cook output (mod build). Your call.' $false }
-                default        { Add-Row 'Leftover folder' $l.Path $l.Bytes $l.Why $false }
-            }
-        }
-    }
-    # Duplicate files in personal folders
-    $dups = Find-GRDuplicateFiles -Roots "$u\Documents", "$u\Downloads", "$u\Desktop", "$u\Pictures", "$u\Videos", "$u\Music" -MinSize 1MB
-    foreach ($g in $dups) {
+    $libs = Get-GRWasteLibraries
+    # Reserve both sides before looking for archives or old downloads. A keeper must never be selectable for deletion.
+    foreach ($g in Find-GRDuplicateFiles -Roots @($libs.Keys) -MinSize 1MB) {
+        $reserved[$g.Keep] = $true
         foreach ($d in $g.Duplicates) {
-            if ($rows | Where-Object Path -eq $d) { continue }
-            if (Test-GRProtectedPath $d) { continue }
-            # Pre-tick only loose copies sitting directly in Downloads/Desktop; copies inside project/mod/game folders are your call.
-            $loose = (Split-Path $d -Parent) -in "$u\Downloads", "$u\Desktop"
-            $why = "Exact copy (same content) of: $($g.Keep)"
-            Add-Row $(if ($loose) { 'Duplicate file' } else { 'Duplicate (inside a project/mod/game folder)' }) $d $g.EachBytes $why $false
-            $rows[-1].Kind = 'duplicate'; $rows[-1].Command = $g.Keep
+            Add-Row 'Duplicate file' $d $g.EachBytes "Identical to $($g.Keep). Rechecked before recycling." 'duplicate' $g.Keep
+        }
+    }
+    foreach ($l in Find-GRLeftovers) {
+        $parent = [IO.Path]::GetDirectoryName($l.Path)
+        if ($libs[$parent] -notin 'Downloads','Desktop') {
+            Add-Row 'Project archive or installer' $l.Path $l.Bytes 'Review this file in its folder. It may still be needed.' 'review'
+        } else {
+            Add-Row 'Archive or installer' $l.Path $l.Bytes 'Check that you have finished installing or extracting this file.' 'path'
         }
     }
 
-    # Game folders that are not real installs
-    $installed = @(Get-GRSteamInstalledDirs)
+    $manifests = @(Get-GRSteamManifest)
     foreach ($lib in Get-GRSteamLibraries) {
         $common = Join-Path $lib 'steamapps\common'
-        Get-ChildItem -LiteralPath $common -Directory -ErrorAction SilentlyContinue | ForEach-Object {
-            if ($installed -notcontains $_.Name -and $_.Name -notin 'Steamworks Shared', 'Steam Controller Configs') {
-                $b = Get-GRDirectorySizeFast $_.FullName
-                $hasSaves = [bool](Get-ChildItem -LiteralPath $_.FullName -Recurse -Directory -Depth 3 -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Name -match '^(Saved|SaveGames|Saves?|SaveData|Profiles)$' } | Select-Object -First 1)
-                if ($hasSaves) {
-                    Add-Row 'Leftover game folder (contains saves)' $_.FullName $b 'Game is uninstalled, but this folder holds saves/settings. Your call.' $false
-                } else {
-                    Add-Row 'Leftover game folder' $_.FullName $b 'Steam has no install record for this game - leftovers from an uninstall.' ($b -lt 1GB)
-                }
-            }
+        if (-not (Test-GRWasteAvailable $common)) { continue }
+        $installed = @($manifests | Where-Object Library -eq $lib | ForEach-Object Folder)
+        foreach ($d in Get-ChildItem -LiteralPath $common -Directory -ErrorAction SilentlyContinue) {
+            if ($d.Name -in $installed -or $d.Name -in 'Steamworks Shared','Steam Controller Configs' -or ($d.Attributes -band 0x441406) -or (Test-GRProtectedPath $d.FullName)) { continue }
+            Add-Row 'Check game folder' $d.FullName (Get-GRDirectorySizeFast $d.FullName) 'No matching Steam manifest. Open in Explorer to inspect saves or other data.' 'review'
         }
     }
     foreach ($g in Find-GRDuplicateGames) {
-        $big = $g.Copies | Sort-Object Bytes -Descending | Select-Object -First 1
-        foreach ($c in $g.Copies | Where-Object { $_.Path -ne $big.Path -and $_.Bytes -lt 500MB }) {
-            if (-not ($rows | Where-Object Path -eq $c.Path)) {
-                Add-Row 'Leftover game folder' $c.Path $c.Bytes "Stub/leftover - the real install is $($big.Path)." $true
-            }
+        foreach ($c in $g.Copies) {
+            if (Test-GRProtectedPath $c.Path) { continue }
+            Add-Row 'Matching game folder name' $c.Path $c.Bytes 'The name occurs in another library. Check both installations in Explorer.' 'review'
         }
     }
-
-    # Big apps the user may not use (cannot be deleted as files - opens Apps settings)
     $pg = "$env:LOCALAPPDATA\Google\Play Games"
-    if (Test-Path -LiteralPath $pg) {
-        [void]$rows.Add([pscustomobject]@{ Category = 'App you may not need'; Path = 'Google Play Games (and its Android games)'; Bytes = (Get-GRDirectorySizeFast $pg)
-            Why = 'Ticking opens Settings > Apps so you can uninstall it.'; Default = $false; Kind = 'settings'; Command = 'ms-settings:appsfeatures' })
+    if (Test-GRWasteAvailable $pg) {
+        Add-Row 'Optional app' 'Google Play Games' (Get-GRDirectorySizeFast $pg) 'Review the installed app in Settings.' 'settings' 'ms-settings:appsfeatures'
     }
-    foreach ($x in Get-GRWasteExtras) { if (-not ($rows | Where-Object Path -eq $x.Path)) { [void]$rows.Add($x) } }
-    $rows | Sort-Object @{ e = 'Default'; Descending = $true }, @{ e = 'Bytes'; Descending = $true }
-}
-
-# ---------------------------------------------------------------- extended waste categories
-# Paths the scan must never offer: your mods, projects and game saves.
-function Test-GRProtectedPath {
-    param([string]$Path)
-    $u = $env:USERPROFILE
-    if ($Path.StartsWith("$PSScriptRoot\", [StringComparison]::OrdinalIgnoreCase) -or
-        $PSScriptRoot.StartsWith("$Path\", [StringComparison]::OrdinalIgnoreCase) -or $Path -eq $PSScriptRoot) { return $true }
-    if ($Path -match '\\(PC Tuner Publisher|PC Tuner\\FileIcons)(\\|$)' -or $Path -eq "$env:LOCALAPPDATA\PC Tuner") { return $true }
-    if ($Path -match '\\Downloads\\[a-f0-9]{40}') { return $true }
-    $protect = @("$u\Documents\Unreal Projects*", "$u\Documents\My Games*", "$u\Downloads\*mods*",
-                 'C:\DLCBuild*', '*\Mods\*', '*\SaveGames*', '*\Saved\SaveGames*')
-    foreach ($p in $protect) { if ($Path -like $p) { return $true } }
-    $false
+    foreach ($x in Get-GRWasteExtras -Manifests $manifests) {
+        if ($reserved[$x.Path]) { continue }
+        $reserved[$x.Path] = $true
+        [void]$rows.Add($x)
+    }
+    $rows | Sort-Object @{ e='Default'; Descending=$true }, @{ e='Bytes'; Descending=$true }, Path
 }
 
 function Get-GRInstalledPrograms {
     $keys = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
             'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
     Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } |
-        Select-Object @{ n = 'Key'; e = { $_.PSChildName } }, DisplayName, Publisher, UninstallString, InstallLocation, EstimatedSize
+        Select-Object @{ n = 'Key'; e = { $_.PSChildName } }, DisplayName, Publisher, EstimatedSize
 }
 
 function Get-GRFolderAgeSplit {
-    # Bytes of files not modified in $Days days, for the given folders (and the folders those files are in).
     param([string[]]$Paths, [int]$Days)
-    $cut = (Get-Date).AddDays(-$Days); $bytes = 0L
-    foreach ($p in $Paths) {
-        Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.LastWriteTime -lt $cut } | ForEach-Object { $bytes += $_.Length }
+    $cut = (Get-Date).AddDays(-$Days)
+    $bytes = 0L
+    $pending = New-Object 'System.Collections.Generic.Stack[string]'
+    foreach ($path in $Paths) { if (Test-GRWasteAvailable $path) { $pending.Push($path) } }
+    while ($pending.Count) {
+        $base = $pending.Pop()
+        foreach ($item in Get-ChildItem -LiteralPath $base -Force -ErrorAction SilentlyContinue) {
+            if ($item.Attributes -band 0x441404) { continue }
+            if ($item.PSIsContainer) { $pending.Push($item.FullName) }
+            elseif ($item.LastWriteTime -lt $cut) { $bytes += $item.Length }
+        }
     }
     $bytes
 }
 
+function Get-GRWasteCachePlan {
+    # Only disposable cache contents are eligible for removal. Core owns browser caches and NVIDIA shader caches.
+    $L = $env:LOCALAPPDATA; $R = $env:APPDATA; $PD = $env:ProgramData
+    $seen = @{}
+    function Cache($App, $Path, [bool]$Default = $true, [int]$Days = 0) {
+        if ($seen[$Path] -or -not [IO.Directory]::Exists($Path) -or (Test-GRProtectedPath $Path) -or -not (Test-GRWasteAvailable $Path)) { return }
+        $seen[$Path] = $true
+        [pscustomobject]@{ Path=$Path; App=$App; Default=$Default; Days=$Days }
+    }
+    Cache 'NVIDIA App updates' "$PD\NVIDIA Corporation\NVIDIA App\UpdateFramework\ota-artifacts" $true 30
+    Cache 'Logitech updates' "$PD\LGHUB\cache" $true 30
+    Cache 'NVIDIA App logs' "$PD\NVIDIA Corporation\NVIDIA App\Logs" $false
+    Cache 'Star Citizen crashes' "$L\star citizen\crashes" $false
+    Cache 'Unreal Editor build cache' "$L\UnrealEngine\Common\DerivedDataCache" $false
+    foreach ($prof in Get-ChildItem -LiteralPath "$L\Google\Chrome\User Data" -Directory -ErrorAction SilentlyContinue) {
+        if ($prof.Name -eq 'Default' -or $prof.Name -like 'Profile *') {
+            foreach ($c in 'DawnGraphiteCache','DawnWebGPUCache') { Cache Chrome (Join-Path $prof.FullName $c) }
+        }
+    }
+    foreach ($c in 'GrShaderCache','ShaderCache','component_crx_cache') { Cache Chrome "$L\Google\Chrome\User Data\$c" }
+    foreach ($prof in Get-ChildItem -LiteralPath "$L\Mozilla\Firefox\Profiles" -Directory -ErrorAction SilentlyContinue) {
+        foreach ($c in 'startupCache','jumpListCache') { Cache Firefox (Join-Path $prof.FullName $c) }
+    }
+    foreach ($c in 'Cache','Code Cache','GPUCache','DawnGraphiteCache','DawnWebGPUCache') { Cache Discord "$R\discord\$c" }
+    foreach ($c in 'Cache','CachedData','Code Cache','GPUCache','CachedExtensionVSIXs') { Cache 'VS Code' "$R\Code\$c" }
+    Cache 'VS Code logs' "$R\Code\logs" $false
+    if (-not (Get-Process steam -ErrorAction SilentlyContinue)) {
+        $pf = [Environment]::GetFolderPath('ProgramFilesX86')
+        foreach ($c in 'appcache\httpcache','logs','dumps') { Cache Steam "$pf\Steam\$c" $false }
+    }
+    foreach ($w in Get-ChildItem -LiteralPath "$L\EpicGamesLauncher\Saved" -Directory -Filter 'webcache*' -ErrorAction SilentlyContinue) { Cache Epic $w.FullName }
+    Cache 'Epic logs' "$L\EpicGamesLauncher\Saved\Logs" $false
+    Cache Python "$L\pip\cache"
+    foreach ($g in Get-ChildItem -LiteralPath $L -Directory -ErrorAction SilentlyContinue) {
+        if ($g.Attributes -band 0x441406) { continue }
+        foreach ($s in 'Saved\Crashes','Saved\Logs') { Cache "$($g.Name) reports" (Join-Path $g.FullName $s) $false }
+    }
+}
+
 function Get-GRWasteExtras {
-    # Returns rows: Category, Path, Bytes, Why, Default, Kind (path|olderthan|uninstall|settings), Command
-    $L = $env:LOCALAPPDATA; $R = $env:APPDATA; $PD = $env:ProgramData; $u = $env:USERPROFILE
+    param([object[]]$Manifests = @(Get-GRSteamManifest))
+    $L = $env:LOCALAPPDATA; $R = $env:APPDATA
     $out = New-Object System.Collections.ArrayList
-    function Add-X($Category, $Path, $Bytes, $Why, [bool]$Default, $Kind = 'path', $Command = '') {
-        if ($Kind -in 'path', 'olderthan' -and (Test-GRProtectedPath $Path)) { return }
-        if ($Kind -in 'path', 'olderthan' -and $Bytes -lt 1MB) { return }
-        [void]$out.Add([pscustomobject]@{ Category = $Category; Path = $Path; Bytes = [long]$Bytes; Why = $Why; Default = $Default; Kind = $Kind; Command = $Command })
+    function Add-X($Category, $Path, $Bytes, $Why, [bool]$Default, $Kind, $Command = '') {
+        if ($Kind -in 'path','olderthan','review' -and ($Bytes -lt 1MB -or (Test-GRProtectedPath $Path))) { return }
+        [void]$out.Add([pscustomobject]@{ Category=$Category; Path=$Path; Bytes=[long]$Bytes; Why=$Why; Default=$Default; Kind=$Kind; Command=$Command })
     }
-    function Size($p) { if (Test-Path -LiteralPath $p -ErrorAction SilentlyContinue) { Get-GRDirectorySizeFast $p } else { 0 } }
-
-    # 1. Star Citizen: shader caches for game versions you no longer have
-    $scLocal = "$L\star citizen"
-    if (Test-Path -LiteralPath $scLocal) {
-        $current = @()
-        foreach ($ch in Get-ChildItem 'C:\Program Files\Roberts Space Industries\StarCitizen' -Directory -ErrorAction SilentlyContinue) {
-            $m = Join-Path $ch.FullName 'build_manifest.id'
-            if (Test-Path $m) { $b = [regex]::Match((Get-Content $m -Raw), '"Branch"\s*:\s*"([^"]+)"').Groups[1].Value; if ($b) { $current += $b } }
-        }
-        foreach ($d in Get-ChildItem -LiteralPath $scLocal -Directory -ErrorAction SilentlyContinue) {
-            if ($d.Name -eq 'crashes') { Add-X 'Game crash reports' $d.FullName (Size $d.FullName) 'Star Citizen crash reports.' $true; continue }
-            if ($d.Name -match '\((sc-[^)]+)\)') {
-                $ver = $Matches[1]
-                if ($current -and $current -notcontains $ver) {
-                    Add-X 'Old game-version shader cache' $d.FullName (Size $d.FullName) "Star Citizen shader cache for $ver. You have $($current -join ', ') installed; this old version's cache is never used again." $true
-                }
-            }
+    function Size($p) {
+        if (-not (Test-GRProtectedPath $p) -and (Test-GRWasteAvailable $p)) { Get-GRDirectorySizeFast $p } else { 0 }
+    }
+    foreach ($cache in Get-GRWasteCachePlan) {
+        if ($cache.Days) {
+            Add-X 'Old update downloads' $cache.Path (Get-GRFolderAgeSplit $cache.Path $cache.Days) "$($cache.App) older than $($cache.Days) days." $cache.Default 'olderthan' $cache.Days
+        } else {
+            Add-X 'App cache or reports' $cache.Path (Size $cache.Path) "$($cache.App). Clear the contents of this folder. Locked files stay in place." $cache.Default 'path'
         }
     }
-
-    # 2. Update downloads / caches of apps that re-download what they need
-    $nvOta = "$PD\NVIDIA Corporation\NVIDIA App\UpdateFramework\ota-artifacts"
-    if (Test-Path -LiteralPath $nvOta) { Add-X 'Old update downloads' $nvOta (Get-GRFolderAgeSplit $nvOta 30) 'NVIDIA App update packages not touched in 30+ days (recent ones are kept).' $true 'olderthan' '30' }
-    Add-X 'Logs' "$PD\NVIDIA Corporation\NVIDIA App\Logs" (Size "$PD\NVIDIA Corporation\NVIDIA App\Logs") 'NVIDIA App log files.' $true
-    $lg = "$PD\LGHUB\cache"
-    if (Test-Path -LiteralPath $lg) { Add-X 'Old update downloads' $lg (Get-GRFolderAgeSplit $lg 30) 'Logitech G HUB download cache not touched in 30+ days (installed parts in "depots" are not touched).' $true 'olderthan' '30' }
-    Add-X 'Launcher update files' "$PD\Ubisoft\Ubisoft Game Launcher\patch" (Size "$PD\Ubisoft\Ubisoft Game Launcher\patch") 'Ubisoft Connect self-update files (updated today - may be in use). Your call.' $false
-
-    # 3. App caches that rebuild themselves (files in use are skipped)
-    $caches = @()
-    foreach ($prof in Get-ChildItem "$L\Google\Chrome\User Data" -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' }) {
-        foreach ($c in 'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache') { $caches += , @('Chrome', (Join-Path $prof.FullName $c)) }
-    }
-    foreach ($c in 'GrShaderCache', 'ShaderCache', 'component_crx_cache') { $caches += , @('Chrome', "$L\Google\Chrome\User Data\$c") }
-    foreach ($prof in Get-ChildItem "$L\Mozilla\Firefox\Profiles" -Directory -ErrorAction SilentlyContinue) {
-        foreach ($c in 'cache2', 'startupCache', 'jumpListCache') { $caches += , @('Firefox', (Join-Path $prof.FullName $c)) }
-    }
-    foreach ($c in 'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache', 'DawnWebGPUCache') { $caches += , @('Discord', "$R\discord\$c") }
-    foreach ($c in 'Cache', 'CachedData', 'Code Cache', 'GPUCache', 'logs', 'CachedExtensionVSIXs') { $caches += , @('VS Code', "$R\Code\$c") }
-    $caches += , @('Steam', 'C:\Program Files (x86)\Steam\appcache\httpcache')
-    if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { $caches += , @('Steam', 'C:\Program Files (x86)\Steam\logs') }   # Steam errors if its logs vanish while it runs
-    $caches += , @('Steam', 'C:\Program Files (x86)\Steam\dumps')
-    foreach ($w in Get-ChildItem "$L\EpicGamesLauncher\Saved" -Directory -Filter 'webcache*' -ErrorAction SilentlyContinue) { $caches += , @('Epic', $w.FullName) }
-    $caches += , @('Epic', "$L\EpicGamesLauncher\Saved\Logs")
-    $caches += , @('NVIDIA', "$R\NVIDIA\ComputeCache")
-    $caches += , @('NVIDIA', "$R\NVIDIA\GLCache")
-    $caches += , @('Python', "$L\pip\cache")
-    foreach ($c in $caches) { Add-X 'App cache (rebuilds itself)' $c[1] (Size $c[1]) "$($c[0]) cache - the app recreates it. Files in use are skipped." $true }
-
-    # 4. Game crash reports and logs (never saves or mods)
-    foreach ($g in Get-ChildItem $L -Directory -ErrorAction SilentlyContinue) {
-        foreach ($s in 'Saved\Crashes', 'Saved\Logs') {
-            $p = Join-Path $g.FullName $s
-            if (Test-Path -LiteralPath $p) { Add-X 'Game crash reports / logs' $p (Size $p) "$($g.Name): crash reports and log files only (saves and configs are not touched)." $true }
-        }
-    }
-    Add-X 'Game crash reports / logs' "$L\CrashReportClient" (Size "$L\CrashReportClient") 'Unreal Engine crash reporter files.' $true
-
-    # 5. Unreal Engine global cache (you build mods - rebuilding it takes time)
-    Add-X 'Unreal Engine cache' "$L\UnrealEngine\Common\DerivedDataCache" (Size "$L\UnrealEngine\Common\DerivedDataCache") 'Shared Unreal Editor cache. Rebuilds itself but makes the editor slow the next time. Your call.' $false
 
     # 6. Leftover AppData from apps that are no longer installed
     $installed = Get-GRInstalledPrograms
@@ -306,132 +321,154 @@ function Get-GRWasteExtras {
             $core = $token -replace '(updater|update|data|launcher|cache)$', ''
             if ($names.Contains($token) -or ($core.Length -ge 4 -and $names.Contains($core)) -or $procs.ToLower().Contains($token)) { continue }
             $b = Size $d.FullName
-            if ($b -ge 50MB) { Add-X 'Leftover from uninstalled app?' $d.FullName $b "No installed program or running app matches '$($d.Name)'. Check before deleting - could be game saves or settings." $false }
+            if ($b -ge 50MB) { Add-X 'Check app data' $d.FullName $b 'No matching installed program found. Inspect settings and saves in Explorer.' $false 'review' }
         }
     }
 
-    # 6b. Mod manager settings can still be in use.
-    foreach ($m in "$R\Vortex", "$L\vortex-updater", "$L\Wabbajack") {
-        Add-X 'Mod manager data' $m (Size $m) 'Includes Vortex/Wabbajack settings. Keep if in use.' $false
-    }
-    foreach ($d in Get-GRFixedDriveLetters) {
-        $xv = "$d`:\XboxGames\Vortex"
-        if ((Test-Path -LiteralPath $xv) -and -not (Get-ChildItem -LiteralPath $xv -Recurse -Force -File -ErrorAction SilentlyContinue | Select-Object -First 1)) {
-            [void]$out.Add([pscustomobject]@{ Category = 'Empty leftover folder'; Path = $xv; Bytes = 0; Why = 'Empty folder left by an old install.'; Default = $true; Kind = 'path'; Command = '' })
-        }
-    }
-
-    # 7. Steam games you have not played in 6+ months (uninstall through Steam - never deleted as files)
     $cut = [DateTimeOffset]::Now.AddDays(-180).ToUnixTimeSeconds()
-    foreach ($lib in Get-GRSteamLibraries) {
-        foreach ($m in Get-ChildItem (Join-Path $lib 'steamapps') -Filter 'appmanifest_*.acf' -ErrorAction SilentlyContinue) {
-            $t = Get-Content $m.FullName -Raw
-            $appid = [regex]::Match($t, '"appid"\s+"(\d+)"').Groups[1].Value
-            $name = [regex]::Match($t, '"name"\s+"([^"]+)"').Groups[1].Value
-            $lp = [long]([regex]::Match($t, '"LastPlayed"\s+"(\d+)"').Groups[1].Value + '0') / 10
-            $size = [long]([regex]::Match($t, '"SizeOnDisk"\s+"(\d+)"').Groups[1].Value + '0') / 10
-            if ($size -lt 500MB -or $name -match 'Redistributables|3DMark') { continue }
-            $dir = Join-Path $lib ('steamapps\common\' + [regex]::Match($t, '"installdir"\s+"([^"]+)"').Groups[1].Value)
-            if ($lp -eq 0 -and (Test-Path -LiteralPath $dir) -and (Get-Item -LiteralPath $dir).CreationTime -gt (Get-Date).AddDays(-180)) { continue }   # installed recently, just not launched yet
-            if ($lp -eq 0 -or $lp -lt $cut) {
-                $when = if ($lp -eq 0) { 'never (according to Steam)' } else { [DateTimeOffset]::FromUnixTimeSeconds($lp).ToString('yyyy-MM-dd') }
-                $un = ($installed | Where-Object { $_.Key -eq "Steam App $appid" } | Select-Object -First 1).UninstallString
-                Add-X 'Game not played in 6+ months' "$name ($lib)" $size "Last played: $when. Ticking opens Steam's uninstall prompt - saves in the Steam Cloud stay." $false 'uninstall' $un
-            }
-        }
+    $seen = @{}
+    foreach ($m in $Manifests) {
+        if ($m.Bytes -lt 500MB -or $m.Name -match 'Redistributables|3DMark' -or $m.LastPlayed -ge $cut -or $seen[$m.Id]) { continue }
+        $dir = Join-Path $m.Library "steamapps\common\$($m.Folder)"
+        if (-not (Test-GRWasteAvailable $dir)) { continue }
+        if ($m.LastPlayed -eq 0 -and [IO.Directory]::GetCreationTime($dir) -gt (Get-Date).AddDays(-180)) { continue }
+        $seen[$m.Id] = $true
+        $when = if ($m.LastPlayed) { [DateTimeOffset]::FromUnixTimeSeconds($m.LastPlayed).ToString('yyyy-MM-dd') } else { 'unknown' }
+        Add-X 'Older Steam game' "$($m.Name) ($($m.Library))" $m.Bytes "Last played $when. Opens the Steam uninstall prompt. Back up saves first." $false 'uninstall' "steam://uninstall/$($m.Id)"
     }
-
-    # 8. Apps you may not need (uninstall the normal way)
-    $maybe = 'Microsoft Teams', 'Solitaire', 'Zoom', 'Star Wars Genesis', 'iTour', 'Opera', 'CertsUpdater'
     foreach ($p in $installed) {
-        foreach ($m in $maybe) {
-            if ($p.DisplayName -like "*$m*" -and $p.UninstallString) {
-                Add-X 'App you may not need' $p.DisplayName ([long]$p.EstimatedSize * 1KB) 'Ticking runs its normal uninstaller.' $false 'uninstall' $p.UninstallString
-            }
+        if ($p.DisplayName -match 'Microsoft Teams|Solitaire|Zoom|Star Wars Genesis|iTour|Opera|CertsUpdater') {
+            $bytes = 0L
+            if ("$($p.EstimatedSize)" -match '^\d{1,12}$') { $bytes = [long]$p.EstimatedSize * 1KB }
+            Add-X 'Optional app' $p.DisplayName $bytes 'Inspect or uninstall this app from Windows Settings.' $false 'settings' 'ms-settings:appsfeatures'
         }
     }
-    # Optional software is always opt-in across machines.
     $removedBefore = '^(Microsoft\.XboxGamingOverlay|Microsoft\.XboxSpeechToTextOverlay|MicrosoftWindows\.Client\.WebExperience|Microsoft\.StartExperiencesApp|Microsoft\.BingWeather|Microsoft\.BingSearch|Microsoft\.GetHelp|Microsoft\.MicrosoftSolitaireCollection|MSTeams|Microsoft\.Windows\.DevHome|McAfeeWPSSparsePackage|AppUp\.IntelArcSoftware|AppUp\.IntelGraphicsExperience)$'
     $optional = '^(Microsoft\.Edge\.GameAssist|Microsoft\.BingNews|Clipchamp\.Clipchamp|Microsoft\.MicrosoftOfficeHub|Microsoft\.Getstarted|Microsoft\.People|Microsoft\.WindowsFeedbackHub|Microsoft\.Copilot|Microsoft\.OutlookForWindows|Microsoft\.Todos|Microsoft\.WindowsMaps|Microsoft\.YourPhone|MicrosoftWindows\.CrossDevice)$'
-    foreach ($pkg in Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { ($_.Name -match $removedBefore -or $_.Name -match $optional) -and -not $_.NonRemovable }) {
-        $b = Size (Join-Path $L "Packages\$($pkg.PackageFamilyName)")
-        $why = "Optional Windows app $($pkg.Name). Ticking removes it for your account."
-        Add-X 'Built-in app you may not need' $pkg.Name ([math]::Max($b, 1MB)) $why $false 'appx' $pkg.PackageFullName
+    if (Get-Command Get-AppxPackage -ErrorAction SilentlyContinue) {
+        foreach ($pkg in Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { ($_.Name -match $removedBefore -or $_.Name -match $optional) -and -not $_.NonRemovable }) {
+            $b = Size (Join-Path $L "Packages\$($pkg.PackageFamilyName)")
+            Add-X 'Optional Windows app' $pkg.Name $b 'Review or uninstall this app from Windows Settings.' $false 'settings' 'ms-settings:appsfeatures'
+        }
     }
-
-    # 9. Old big files in Downloads you have not touched in 6+ months
-    Get-ChildItem "$u\Downloads" -File -Force -ErrorAction SilentlyContinue |
-        Where-Object { $_.Length -ge 50MB -and $_.LastWriteTime -lt (Get-Date).AddDays(-180) } |
-        ForEach-Object { Add-X 'Old download' $_.FullName $_.Length "Not changed since $($_.LastWriteTime.ToString('yyyy-MM-dd')). Your call." $false }
+    $libs = Get-GRWasteLibraries
+    foreach ($root in $libs.Keys | Where-Object { $libs[$_] -eq 'Downloads' }) {
+        if (-not (Test-GRWasteAvailable $root)) { continue }
+        foreach ($f in Get-ChildItem -LiteralPath $root -File -ErrorAction SilentlyContinue) {
+            if ($f.Length -ge 50MB -and $f.LastWriteTime -lt (Get-Date).AddDays(-180) -and -not ($f.Attributes -band 0x441406)) {
+                Add-X 'Old download' $f.FullName $f.Length 'Check whether you still need this download before recycling it.' $false 'path'
+            }
+        }
+    }
     $out
 }
 
+function Test-GRSteamAppInstalled([string]$AppId) {
+    if ($AppId -notmatch '^[1-9][0-9]{0,9}$') { return $false }
+    foreach ($lib in Get-GRSteamLibraries) {
+        if ([IO.File]::Exists((Join-Path $lib "steamapps\appmanifest_$AppId.acf"))) { return $true }
+    }
+    $false
+}
+
+function Send-GRFileToRecycleBin([string]$Path) {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($Path, 'OnlyErrorDialogs', 'SendToRecycleBin', 'ThrowException')
+}
+
+function Test-GRPersonalFile([string]$Path, $Libraries) {
+    if ((Test-GRProtectedPath $Path) -or -not [IO.File]::Exists($Path) -or -not (Test-GRWasteAvailable $Path)) { return $false }
+    $f = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    if ($f.LinkType -or ($f.Attributes -band 0x441406)) { return $false }
+    foreach ($root in $Libraries.Keys) {
+        if ($f.FullName.StartsWith($root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    $false
+}
+
 function Invoke-GRWasteActions {
-    # Carries out exactly the ticked rows: delete files/folders, delete old files only, run uninstallers, remove Store apps.
     param([object[]]$Items)
+    $ErrorActionPreference = 'Stop'
     $i = 0
+    $libs = Get-GRWasteLibraries
+    $keepers = @{}
+    $seen = @{}
+    $caches = $null
     foreach ($it in $Items) {
-        Set-GRProgress $i $Items.Count ("Working on: " + (Split-Path $it.Path -Leaf)); $i++
+        if ($it.Kind -eq 'duplicate' -and $it.Command) {
+            try { $keepers[[IO.Path]::GetFullPath($it.Command)] = $true } catch { }
+        }
+    }
+    foreach ($it in $Items) {
+        Set-GRProgress $i $Items.Count "Working on $($it.Path)"; $i++
         try {
+            if (-not $it.Path) { throw 'Missing target' }
+            if ($seen[$it.Path]) { continue }
+            $seen[$it.Path] = $true
+            if ($it.Kind -in 'path','olderthan','duplicate','review') {
+                if ((Test-GRProtectedPath $it.Path) -or -not (Test-GRWasteAvailable $it.Path) -or
+                    $keepers[[IO.Path]::GetFullPath($it.Path)]) { throw 'Protected, unavailable, linked or retained path' }
+            }
             switch ($it.Kind) {
                 'duplicate' {
-                    if ($it.Path -eq $it.Command -or (Test-GRProtectedPath $it.Path) -or
-                        -not [IO.File]::Exists($it.Command) -or -not [IO.File]::Exists($it.Path) -or
-                        (Get-GRFileHash $it.Command) -ne (Get-GRFileHash $it.Path)) { throw 'Duplicate changed or original missing. Skipped.' }
-                    Add-Type -AssemblyName Microsoft.VisualBasic
-                    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($it.Path,'OnlyErrorDialogs','SendToRecycleBin','ThrowException')
-                    Write-GRLog "DUPLICATE recycled: $($it.Path)" | Out-Null
+                    if (-not (Test-GRPersonalFile $it.Path $libs) -or -not (Test-GRPersonalFile $it.Command $libs) -or
+                        (Get-GRFileHash $it.Command) -ne (Get-GRFileHash $it.Path)) { throw 'Duplicate changed or original missing' }
+                    Send-GRFileToRecycleBin $it.Path
                 }
-                'path'      { Remove-GRWasteItems -Paths @($it.Path) -NoProgress }
-                'olderthan' {
-                    $cut = (Get-Date).AddDays(-[int]$it.Command); $freed = 0L; $n = 0
-                    foreach ($f in Get-ChildItem -LiteralPath $it.Path -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut }) {
-                        try { $len = $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len; $n++ } catch { }
+                { $_ -in 'path','olderthan' } {
+                    if ([IO.File]::Exists($it.Path)) {
+                        $file = Get-Item -LiteralPath $it.Path -Force
+                        $location = $libs[$file.DirectoryName]
+                        $archive = $file.Length -ge 20MB -and $file.Extension -in '.exe','.msi','.zip','.7z','.rar','.iso'
+                        $old = $location -eq 'Downloads' -and $file.Length -ge 50MB -and $file.LastWriteTime -lt (Get-Date).AddDays(-180)
+                        if ($it.Kind -ne 'path' -or $location -notin 'Desktop','Downloads' -or -not ($archive -or $old) -or
+                            -not (Test-GRPersonalFile $it.Path $libs)) { throw 'File is no longer eligible for review' }
+                        Send-GRFileToRecycleBin $it.Path
+                    } else {
+                        if ($null -eq $caches) {
+                            $caches = @{}
+                            foreach ($entry in Get-GRWasteCachePlan) { $caches[$entry.Path] = $entry }
+                        }
+                        $plan = $caches[$it.Path]
+                        if (-not $plan -or ([bool]$plan.Days -ne ($it.Kind -eq 'olderthan')) -or
+                            ($plan.Days -and $plan.Days -ne [int]$it.Command)) { throw 'Unrecognized cache folder or age' }
+                        $r = Remove-GRFolderContents -Path $it.Path -MinAgeDays $plan.Days
+                        if (-not $r -or $r.Skipped) { throw 'Some cache files could not be removed' }
                     }
-                    Get-ChildItem -LiteralPath $it.Path -Recurse -Force -Directory -ErrorAction SilentlyContinue | Sort-Object { $_.FullName.Length } -Descending |
-                        ForEach-Object { if (-not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } }
-                    Write-GRLog ("WASTE deleted {0} old files from {1} ({2})" -f $n, $it.Path, (Format-GRSize $freed))
+                }
+                'review' {
+                    if ([IO.Directory]::Exists($it.Path)) { Start-Process explorer.exe "`"$($it.Path)`"" }
+                    else { Start-Process explorer.exe "/select,`"$($it.Path)`"" }
                 }
                 'uninstall' {
-                    $appid = [regex]::Match([string]$it.Command, 'steam://uninstall/(\d+)').Groups[1].Value
-                    if (-not $it.Command) { Write-GRLog "WASTE no uninstaller found for: $($it.Path)" | Out-Null; [pscustomobject]@{ GRFailed = $it.Path } }
-                    elseif ($appid) {
-                        # Steam shows one uninstall prompt at a time and ignores the rest, so do one game at a time and wait
-                        # until Steam really removed it (its appmanifest is gone) before starting the next.
-                        Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $it.Command -WindowStyle Hidden
-                        Set-GRProgress ($i - 1) $Items.Count ("Confirm the uninstall in Steam: " + $it.Path)
-                        $gone = $false
-                        for ($w = 0; $w -lt 600 -and -not $gone; $w++) { Start-Sleep -Milliseconds 500; $gone = -not (Test-GRSteamAppInstalled $appid) }
-                        if ($gone) { Write-GRLog "WASTE Steam uninstalled: $($it.Path)" | Out-Null }
-                        else { Write-GRLog "WASTE still installed (Steam prompt cancelled or not answered in 5 min): $($it.Path)" | Out-Null; [pscustomobject]@{ GRFailed = $it.Path } }
-                    }
-                    else { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $it.Command -WindowStyle Hidden -Wait; Write-GRLog "WASTE ran uninstaller: $($it.Path)" | Out-Null }
+                    if ($it.Command -notmatch '\Asteam://uninstall/([1-9][0-9]{0,9})\z') { throw 'Unknown Steam action' }
+                    $appId = $Matches[1]
+                    $game = Get-GRSteamManifest | Where-Object { $_.Id -eq $appId -and "$($_.Name) ($($_.Library))" -eq $it.Path } | Select-Object -First 1
+                    if (-not $game) { throw 'Missing matching Steam manifest' }
+                    Start-Process -FilePath "steam://uninstall/$appId"
+                    Set-GRProgress ($i - 1) $Items.Count "Confirm the uninstall in Steam for $($it.Path)"
+                    for ($w = 0; $w -lt 600 -and (Test-GRSteamAppInstalled $appId); $w++) { Start-Sleep -Milliseconds 500 }
+                    if (Test-GRSteamAppInstalled $appId) { throw 'Steam uninstall was cancelled or timed out' }
                 }
-                'appx'      { Remove-AppxPackage -Package $it.Command -ErrorAction Stop; Write-GRLog "WASTE removed Store app: $($it.Path)" }
-                'settings'  { Start-Process $it.Command; Write-GRLog "WASTE opened Settings for: $($it.Path)" }
+                'settings' {
+                    if ($it.Command -ne 'ms-settings:appsfeatures') { throw 'Unknown Settings action' }
+                    Start-Process -FilePath 'ms-settings:appsfeatures'
+                }
+                default { throw 'Unsupported waste action' }
             }
-        } catch { Write-GRLog "WASTE error: $($it.Path) : $($_.Exception.Message)" | Out-Null; [pscustomobject]@{ GRFailed = $it.Path } }
+            Write-GRLog "WASTE completed $($it.Kind): $($it.Path)" | Out-Null
+        } catch {
+            Write-GRLog "WASTE error: $($it.Path) : $($_.Exception.Message)" | Out-Null
+            [pscustomobject]@{ GRFailed = $it.Path }
+        }
     }
     Set-GRProgress $Items.Count $Items.Count 'Finished'
 }
 
-function Test-GRSteamAppInstalled([string]$AppId) {
-    foreach ($lib in Get-GRSteamLibraries) { if (Test-Path -LiteralPath (Join-Path $lib "steamapps\appmanifest_$AppId.acf")) { return $true } }
-    $false
-}
-
 function Remove-GRWasteItems {
-    # Deletes exactly the listed files/folders (used only after the user confirmed the list).
     param([string[]]$Paths, [switch]$NoProgress)
-    $i = 0
-    foreach ($p in $Paths) {
-        if (-not $NoProgress) { Set-GRProgress $i $Paths.Count ("Deleting: " + (Split-Path $p -Leaf)) }; $i++
-        try {
-            $len = if (Test-Path -LiteralPath $p -PathType Container) { Get-GRDirectorySizeFast $p } else { (Get-Item -LiteralPath $p -Force).Length }
-            Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
-            Write-GRLog ("WASTE deleted: {0} ({1})" -f $p, (Format-GRSize $len))
-        } catch { Write-GRLog "WASTE error: $p : $($_.Exception.Message)" }
-    }
+    $items = @(foreach ($path in $Paths) { [pscustomobject]@{ Path=$path; Kind='path'; Command='' } })
+    Invoke-GRWasteActions -Items $items
 }
 
 Export-ModuleMember -Function *-GR*

@@ -8,17 +8,22 @@ $script:LM = [Microsoft.Win32.Registry]::LocalMachine
 
 function Get-ViewOrder {
     $root = $script:LM.OpenSubKey($script:Types)
+    if (-not $root) { return }
     $accepted = @{}
     foreach ($id in $root.GetSubKeyNames()) {
         $type = $root.OpenSubKey($id)
-        if ($type.GetValue('CanonicalName') -notmatch '^(StorageProvider)?(Downloads|Generic|Documents|Music|Pictures|Videos)(\.Library(Folder)?)?$') { continue }
+        if (-not $type) { continue }
+        if ($type.GetValue('CanonicalName') -notmatch '^(StorageProvider)?(Downloads|Generic|Documents|Music|Pictures|Videos)(\.Library(Folder)?)?$') { $type.Dispose(); continue }
         $accepted[$id] = $true
         $list = $type.OpenSubKey('TopViews')
+        $type.Dispose()
         if (-not $list) { continue }
         foreach ($view in $list.GetSubKeyNames()) {
             [pscustomobject]@{ Key="$script:Types\$id\TopViews\$view"; Values=@{ SortByList='prop:System.ItemNameDisplay'; GroupBy='System.Null' } }
         }
+        $list.Dispose()
     }
+    $root.Dispose()
     # Explorer stores the sort order in each saved Shell view as a single ascending PROPERTYKEY.
     # PKEY_ItemNameDisplay = {B725F130-47EF-101A-A5F1-02608C9EEBAC}, 10.
     $sort = [byte[]]([byte[]]::new(16) + [BitConverter]::GetBytes(1) +
@@ -50,6 +55,7 @@ function Set-GRExplorerOrder([switch]$Restore, [switch]$SkipWindows) {
     $plan = @(Get-ViewOrder)
     # Back up changed values before the first write. Restore walks live, allowlisted keys only.
     if (-not $Restore) {
+        $previousCount = $saved.Count
         foreach ($entry in $plan) {
             if ($saved.ContainsKey($entry.Key)) { continue }
             $key = $script:CU.OpenSubKey($entry.Key)
@@ -64,9 +70,11 @@ function Set-GRExplorerOrder([switch]$Restore, [switch]$SkipWindows) {
             $saved[$entry.Key] = [pscustomobject]@{ Path=$entry.Key; Values=[pscustomobject]$values; Created=(-not $key) }
             if ($key) { $key.Dispose() }
         }
-        $pending = $script:ViewBackup + '.tmp'
-        [IO.File]::WriteAllText($pending,(ConvertTo-Json -InputObject @($saved.Values) -Depth 6))
-        Move-Item -LiteralPath $pending -Destination $script:ViewBackup -Force
+        if ($saved.Count -ne $previousCount) {
+            $pending = $script:ViewBackup + '.tmp'
+            [IO.File]::WriteAllText($pending,(ConvertTo-Json -InputObject @($saved.Values) -Depth 6))
+            Move-Item -LiteralPath $pending -Destination $script:ViewBackup -Force
+        }
     }
     $count = 0
     foreach ($entry in $plan) {
@@ -75,24 +83,33 @@ function Set-GRExplorerOrder([switch]$Restore, [switch]$SkipWindows) {
         $key = if ($Restore) { $script:CU.OpenSubKey($entry.Key,$true) } else { $script:CU.CreateSubKey($entry.Key) }
         if (-not $key) { continue }
         try {
+            $changed = $false
             foreach ($name in $entry.Values.Keys) {
+                $actual = $key.GetValue($name)
+                $matchesPlan = ($actual -join ',') -ceq ($entry.Values[$name] -join ',')
                 if (-not $Restore) {
+                    if ($matchesPlan) { continue }
                     $key.SetValue($name, $entry.Values[$name])
                 } else {
-                    $actual = $key.GetValue($name)
-                    if (($actual -join ',') -ne ($entry.Values[$name] -join ',')) { continue }
+                    if (-not $matchesPlan) { continue }
                     $prior = $old.Values.$name
-                    if (-not $prior) { $key.DeleteValue($name,$false); continue }
+                    if (-not $prior) { $key.DeleteValue($name,$false); $changed = $true; continue }
                     $value = $prior.Value
                     if ($prior.Kind -eq 'Binary') { $value = [Convert]::FromBase64String($value) }
+                    if (($value -join ',') -ceq ($actual -join ',')) { continue }
                     $key.SetValue($name,$value,$prior.Kind)
                 }
+                $changed = $true
             }
-            $count++
+            if ($changed) { $count++ }
         } finally { $key.Dispose() }
         if ($Restore -and $old.Created) {
             $test = $script:CU.OpenSubKey($entry.Key)
-            if ($test -and $test.ValueCount -eq 0 -and $test.SubKeyCount -eq 0) { $test.Dispose(); $script:CU.DeleteSubKey($entry.Key,$false) }
+            if ($test) {
+                $empty = $test.ValueCount -eq 0 -and $test.SubKeyCount -eq 0
+                $test.Dispose()
+                if ($empty) { $script:CU.DeleteSubKey($entry.Key,$false) }
+            }
         }
     }
     if ($Restore) { [IO.File]::Delete($script:ViewBackup) }

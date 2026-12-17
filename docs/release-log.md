@@ -1,5 +1,18 @@
 # Verification log
 
+## PC Tuner 1.0.1
+
+| Area | Verification |
+| --- | --- |
+| Menus | Exercised all six tabs and 47 controls in an isolated Windows PowerShell window. Covered every theme, keyboard selection, cancellation, failure and retry. |
+| Read-only checks | Ran the standard drive scan, settings check, organizer previews, duplicate comparison, network test, largest-folder scan, system event query and driver lookups on Windows 11. |
+| Cleanup | Used temporary files and simulated services to check age limits, optional categories, component analysis, overlapping paths and failure handling. |
+| Drivers | Simulated missing offers, download and installation failures, unsupported machines and unavailable NVIDIA tools. |
+| Tuning and Boost | Tested saved configuration parsing, restoration, task state and failed service changes with fixtures. |
+| Explorer | Checked repeated application, icon registration, alphabetical sorting, shared transparency and conflict-safe undo in isolation. |
+
+System-changing actions used test data. Personal logs and local diagnostic results remain on the device.
+
 ## PC Tuner 1.0.0
 
 | Area | Result |

@@ -55,14 +55,6 @@ public static class GRMsg {
 '@ -ReferencedAssemblies PresentationFramework, PresentationCore, WindowsBase, System.Xaml
 
 Import-Module (Join-Path $here 'GameReady.Core.psm1') -Force -DisableNameChecking
-$coreModule = Join-Path $here 'GameReady.Core.psm1'
-$driverModule = Join-Path $here 'GameReady.Drivers.psm1'
-$optimizeModule = Join-Path $here 'GameReady.Optimize.psm1'
-$wasteModule = Join-Path $here 'GameReady.Waste.psm1'
-$tuningModule = Join-Path $here 'GameReady.Tuning.psm1'
-$boostModule = Join-Path $here 'GameReady.Boost.psm1'
-$organizeModule = Join-Path $here 'GameReady.Organize.psm1'
-$themesModule = Join-Path $here 'GameReady.Themes.psm1'
 
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -120,10 +112,10 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
     </Style>
   </Window.Resources>
   <DockPanel Margin="12">
-    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+    <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
       <TextBlock Name="AppTitle" Text="PC Tuner" FontSize="22" FontWeight="SemiBold" Margin="0,0,20,0"/>
       <TextBlock Name="StatusText" VerticalAlignment="Center" Foreground="#BBBBBB"/>
-    </StackPanel>
+    </WrapPanel>
     <Border Name="ProgPanel" DockPanel.Dock="Top" Visibility="Collapsed" Background="#252526" BorderBrush="#3F3F46" BorderThickness="1" Padding="10,8" Margin="0,0,0,10">
       <StackPanel>
         <DockPanel>
@@ -147,26 +139,27 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
             <Button Name="UnstartBtn" Content="Restore startup apps" Margin="0,0,8,4"/>
             <Button Name="PingBtn" Content="Network test" Margin="0,0,16,4"/>
             <CheckBox Name="AutoBoostChk" Content="Auto boost at login" VerticalAlignment="Center" Margin="0,0,16,4"/>
-            <CheckBox Name="AutoMaintChk" Content="Weekly auto-maintenance" VerticalAlignment="Center" Margin="0,0,0,4"/>
+            <CheckBox Name="AutoMaintChk" Content="Weekly auto-maintenance" ToolTip="Sundays at 19:00. Cleans old temporary files and the delivery cache, then checks for drivers." VerticalAlignment="Center" Margin="0,0,0,4"/>
           </WrapPanel>
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-            <Button Name="ScanAllBtn" Content="1. Scan everything (all drives)"/>
+          <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Name="ScanAllBtn" Content="Scan all drives"/>
+            <CheckBox Name="DeepScanChk" Content="Deep Windows check" VerticalAlignment="Center" Margin="4,0,10,0" ToolTip="Include Windows component store analysis (DISM). This can take several minutes."/>
             <Button Name="RecBtn" Content="Tick recommended"/>
             <Button Name="NoneBtn" Content="Untick all"/>
             <Button Name="OpenBtn" Content="Open location"/>
             <TextBlock Name="MainTotal" VerticalAlignment="Center" Margin="10,0,0,0" Foreground="#FF5A5A" FontWeight="SemiBold"/>
             <Button Name="MainGoBtn" Content="Clean selected" Background="#2EA043" Foreground="White" BorderBrush="#3FB950" FontWeight="SemiBold" Padding="18,6" Margin="12,0,0,0" Cursor="Hand" Visibility="Collapsed"/>
-          </StackPanel>
+          </WrapPanel>
           <TextBlock Name="OptInfo" DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#AAAAAA" Margin="0,6,0,0"
             Text="Review the selected items before cleaning. PC Tuner asks for confirmation and offers a restore point. Keep any files, apps and game data you still use."/>
           <StackPanel DockPanel.Dock="Bottom">
             <Expander Header="Windows gaming settings (Game Mode, power, windowed games...)" Margin="0,6,0,0" Foreground="#EEEEEE">
               <DockPanel Margin="0,6,0,0">
-                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
                   <Button Name="OptScanBtn" Content="Check settings"/>
                   <Button Name="OptUndoBtn" Content="Optimize all (guided)"/>
                   <Button Name="OptApplyBtn" Content="Open setting for selected row"/>
-                </StackPanel>
+                </WrapPanel>
                 <DataGrid Name="OptGrid" Height="200">
                   <DataGrid.Columns>
                     <DataGridTextColumn Header="Setting" Binding="{Binding Name}" Width="260" IsReadOnly="True"/>
@@ -205,14 +198,14 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
       </TabItem>
       <TabItem Header="Drivers">
         <DockPanel Margin="8" TextElement.Foreground="#EEEEEE">
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+          <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <Button Name="DrvScanBtn" Content="1. Scan for driver updates"/>
             <Button Name="DrvInstallBtn" Content="2. Install selected" IsEnabled="False" Visibility="Collapsed"/>
             <Button Name="LenovoOpenBtn" Content="Open selected Lenovo download" Visibility="Collapsed"/>
             <CheckBox Name="ShowToolsChk" Content="Show Lenovo tools/apps" VerticalAlignment="Center" Foreground="#DDDDDD"/>
             <TextBlock Name="DrvTotal" VerticalAlignment="Center" Margin="14,0,0,0" Foreground="#FF5A5A" FontWeight="SemiBold"/>
             <Button Name="DrvGoBtn" Content="Install selected" Background="#2EA043" Foreground="White" BorderBrush="#3FB950" FontWeight="SemiBold" Padding="18,6" Margin="12,0,0,0" Cursor="Hand" Visibility="Collapsed"/>
-          </StackPanel>
+          </WrapPanel>
           <TextBlock Name="NvidiaText" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <Grid>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="2*"/></Grid.RowDefinitions>
@@ -225,11 +218,11 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
                 <DataGridTextColumn Header="Note" Binding="{Binding Note}" Width="300" IsReadOnly="True"/>
               </DataGrid.Columns>
             </DataGrid>
-            <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,4">
+            <WrapPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,4">
               <TextBlock Text="Lenovo's official list for Legion Pro 7 16IAX10H (83F5) - your installed versions compared:" VerticalAlignment="Center"/>
               <TextBlock Name="LenovoTotal" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#FF5A5A" FontWeight="SemiBold"/>
               <Button Name="LenovoGoBtn" Content="Download" Background="#2EA043" Foreground="White" BorderBrush="#3FB950" FontWeight="SemiBold" Padding="18,4" Margin="12,0,0,0" Cursor="Hand" Visibility="Collapsed"/>
-            </StackPanel>
+            </WrapPanel>
             <DataGrid Name="LenovoGrid" Grid.Row="3" SelectionMode="Single">
               <DataGrid.Columns>
                 <DataGridTextColumn Header="Status" Binding="{Binding Info}" Width="360" IsReadOnly="True"/>
@@ -281,10 +274,10 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
       </TabItem>
       <TabItem Header="Themes">
         <DockPanel Margin="10" TextElement.Foreground="#EEEEEE">
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+          <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Name="ThemeStatus" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="Current theme: ..."/>
             <Button Name="ThemeDefaultBtn" Content="Windows default (undo themes)" Margin="20,0,0,0" Padding="12,4"/>
-          </StackPanel>
+          </WrapPanel>
           <TextBlock DockPanel.Dock="Top" Name="ThemeStyler" TextWrapping="Wrap" Foreground="#AAAAAA" Margin="0,0,0,8"/>
           <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#888888" Margin="0,8,0,0"
             Text="Each theme includes original wallpaper for each screen, PC Tuner styling, a live system panel, folder and Recycle Bin icons, Windows accents and Terminal colors. Applying a theme restarts Explorer and closes open folder windows. Use Windows default to restore your saved look."/>
@@ -295,14 +288,14 @@ $themesModule = Join-Path $here 'GameReady.Themes.psm1'
       </TabItem>
       <TabItem Header="Tuning">
         <DockPanel Margin="8" TextElement.Foreground="#EEEEEE">
-          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+          <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <Button Name="TuneRefreshBtn" Content="Refresh status"/>
-            <Button Name="TuneStockBtn" Content="Back to stock (CPU + GPU)"/>
+            <Button Name="TuneStockBtn" Content="Reset saved tuning"/>
             <Button Name="TuneRestoreBtn" Content="Restore my tuning"/>
             <CheckBox Name="ReminderChk" Content="Weekly reminder (Sundays 19:00)" VerticalAlignment="Center" Foreground="#DDDDDD" Margin="10,0,0,0"/>
-          </StackPanel>
+          </WrapPanel>
           <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#AAAAAA" Margin="0,8,0,0"
-            Text="Back to stock: backs up your ThrottleStop and Afterburner settings, sets CPU offsets to 0 mV and the GPU startup curve to stock (profile 1), then restarts both tools. Restore my tuning puts the backed-up settings back. The weekly reminder only shows a popup; it never cleans anything by itself."/>
+            Text="Back up and reset saved CPU offsets and GPU startup settings where available. PC Tuner uses the Afterburner defaults or asks before using profile 1. Restore brings back the last backup. The weekly reminder only shows a popup."/>
           <DataGrid Name="TuneGrid">
             <DataGrid.Columns>
               <DataGridTextColumn Header="Item" Binding="{Binding Name}" Width="260" IsReadOnly="True"/>
@@ -363,30 +356,61 @@ $script:lenovoAll = @()
 
 # ---- background work
 $script:jobs = New-Object System.Collections.ArrayList
-$script:progress = [hashtable]::Synchronized(@{ Step = 0; Total = 0; Text = '' })
 $script:progLabel = ''
+$script:failedJob = ''
+function Set-GRWorkFailed([string]$Label) {
+    $script:failedJob = $Label
+    $ui.ProgBar.IsIndeterminate = $false
+    $ui.ProgBar.Value = 100
+    $ui.ProgBar.Foreground = '#FF7373'
+    $ui.ProgPct.Text = 'Failed'
+    $ui.ProgText.Text = "$Label - see Log for details"
+}
+function Stop-GRFailedJob($Job, $Reason) {
+    Write-GRLog "ERROR in $($Job.Label): $Reason" | Out-Null
+    foreach ($key in $Job.Unlock) { $ui[$key].IsEnabled = $true }
+    Set-GRWorkFailed $Job.Label
+    if ($Job.OnError) { try { & $Job.OnError } catch { Write-GRLog "Recovery error: $_" | Out-Null } }
+}
 function Start-GRWork {
-    param([string]$Label, [scriptblock]$Script, [object[]]$Arguments = @(), [scriptblock]$OnDone)
-    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
-    $rs.SessionStateProxy.SetVariable('GRProgress', $script:progress)
-    $ps = [powershell]::Create(); $ps.Runspace = $rs
-    foreach ($module in $coreModule,$driverModule,$optimizeModule,$wasteModule,$tuningModule,$boostModule,$organizeModule,$themesModule) {
-        [void]$ps.AddCommand('Import-Module').AddParameter('Name',$module).AddParameter('DisableNameChecking').AddStatement()
+    param([string]$Label, [scriptblock]$Script, [object[]]$Arguments = @(), [scriptblock]$OnDone,
+          [string[]]$Modules = @(), [string[]]$Unlock = @(), [scriptblock]$OnError)
+    if (-not $script:jobs.Count) { $script:failedJob = '' }
+    $progress = [hashtable]::Synchronized(@{ Step = 0; Total = 0; Text = '' })
+    $j = @{ Label=$Label; OnDone=$OnDone; OnError=$OnError; Unlock=$Unlock; Progress=$progress; Clock=[Diagnostics.Stopwatch]::StartNew() }
+    $rs = $ps = $null
+    try {
+        $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+        $rs.SessionStateProxy.SetVariable('GRProgress', $progress)
+        $ps = [powershell]::Create(); $ps.Runspace = $rs
+        # Run imports on the worker, in the same pipeline as the actual task.
+        foreach ($name in @('Core') + $Modules) {
+            $module = Join-Path $here "GameReady.$name.psm1"
+            [void]$ps.AddCommand('Import-Module').AddParameter('Name',$module).AddParameter('DisableNameChecking').AddParameter('ErrorAction','Stop').AddStatement()
+        }
+        [void]$ps.AddScript($Script)
+        foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
+        $j.PS = $ps; $j.Runspace = $rs; $j.Handle = $ps.BeginInvoke()
+        [void]$script:jobs.Add($j)
+    } catch {
+        if ($ps) { $ps.Dispose() }; if ($rs) { $rs.Dispose() }
+        $ui.ProgPanel.Visibility = 'Visible'
+        Stop-GRFailedJob $j $_
+        return
     }
-    [void]$ps.Invoke()
-    $ps.Commands.Clear()
-    [void]$ps.AddScript($Script)
-    foreach ($a in $Arguments) { [void]$ps.AddArgument($a) }
-    $handle = $ps.BeginInvoke()
-    [void]$script:jobs.Add(@{ Label = $Label; PS = $ps; Handle = $handle; OnDone = $OnDone })
+    $script:progLabel = $Label
     $ui.BusyText.Text = "Working: $Label ..."
-    $script:progress.Step = 0; $script:progress.Total = 0; $script:progress.Text = ''; $script:progLabel = $Label
     $ui.ProgBar.Foreground = $window.Resources['GRAccent']; $ui.ProgBar.IsIndeterminate = $true; $ui.ProgPct.Text = ''
     $ui.ProgText.Text = "Working: $Label ..."; $ui.ProgPanel.Visibility = 'Visible'
 }
 
 function Get-GRFixedDrives {
-    Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' -and $_.Size -gt 0 } | Sort-Object DriveLetter
+    foreach ($drive in [IO.DriveInfo]::GetDrives()) {
+        if ($drive.DriveType -ne 'Fixed' -or -not $drive.IsReady) { continue }
+        try {
+            [pscustomobject]@{ DriveLetter=$drive.Name.Substring(0,1); SizeRemaining=$drive.AvailableFreeSpace; Size=$drive.TotalSize }
+        } catch { continue }
+    }
 }
 
 function Update-GRStatus {
@@ -396,37 +420,64 @@ function Update-GRStatus {
     $ui.StatusText.Text = ($parts -join '    |    ')
 }
 
+function Update-GRLogView {
+    if (-not $ui.LogBox.IsVisible) { return }
+    $logFile = Join-Path $here ("Logs\GameReady_{0:yyyyMMdd}.log" -f (Get-Date))
+    try {
+        $file = [IO.FileInfo]::new($logFile)
+        if (-not $file.Exists) { return }
+        $stamp = "$($file.Name)|$($file.LastWriteTimeUtc.Ticks)|$($file.Length)"
+        if ($script:logStamp -eq $stamp) { return }
+        $stream = [IO.File]::Open($logFile,'Open','Read','ReadWrite')
+        try {
+            $reader = [IO.StreamReader]::new($stream,[Text.Encoding]::UTF8)
+            try { $ui.LogBox.Text = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        $ui.LogBox.ScrollToEnd()
+        $script:logStamp = $stamp
+    } catch { } # retry next tick if a writer has the log exclusively
+}
+$ui.LogBox.Add_IsVisibleChanged({ Update-GRLogView })
 $timer = New-Object System.Windows.Threading.DispatcherTimer
-$timer.Interval = [TimeSpan]::FromMilliseconds(500)
+$timer.Interval = [TimeSpan]::FromMilliseconds(250)
 $timer.Add_Tick({
+    $finished = $false
     foreach ($j in @($script:jobs)) {
-        if ($j.Handle.IsCompleted) {
-            $script:jobs.Remove($j)   # first, so a later error can never leave the window stuck on "Working"
-            $result = $null
-            try { $result = $j.PS.EndInvoke($j.Handle) } catch { Write-GRLog "ERROR in $($j.Label): $($_.Exception.Message)" | Out-Null }
-            try { foreach ($e in $j.PS.Streams.Error) { Write-GRLog "ERROR in $($j.Label): $e" | Out-Null } } catch { }
-            try { $j.PS.Runspace.Close(); $j.PS.Dispose() } catch { }
-            if ($j.OnDone) { try { & $j.OnDone $result } catch { Write-GRLog "UI error after $($j.Label): $($_.Exception.Message)" | Out-Null } }
-            Update-GRStatus
+        if (-not $j.Handle.IsCompleted) { continue }
+        $script:jobs.Remove($j); $finished = $true
+        $result = $failure = $null
+        try {
+            $result = $j.PS.EndInvoke($j.Handle)
+            if ($j.PS.Streams.Error.Count) { $failure = $j.PS.Streams.Error -join ' | ' }
+        } catch { $failure = $_.Exception.Message }
+        finally { $j.PS.Dispose(); $j.Runspace.Dispose() }
+        Write-GRLog "$($j.Label) elapsed: $($j.Clock.ElapsedMilliseconds) ms" | Out-Null
+        if (-not $failure -and $j.OnDone) {
+            try { & $j.OnDone $result } catch { $failure = $_.Exception.Message }
         }
+        if ($failure) { Stop-GRFailedJob $j $failure }
     }
+    if ($finished) { Update-GRStatus }
     if ($script:jobs.Count -gt 0) {
-        $p = $script:progress
+        $current = $script:jobs[-1]
+        $script:progLabel = $current.Label
+        $ui.BusyText.Text = "Working: $script:progLabel ..."
+        $ui.ProgBar.Foreground = $window.Resources['GRAccent']
+        $p = $current.Progress
         if ($p.Total -gt 0) {
             $pct = [math]::Min(100, [math]::Round(100.0 * $p.Step / $p.Total))
             $ui.ProgBar.IsIndeterminate = $false; $ui.ProgBar.Value = $pct; $ui.ProgPct.Text = "$pct%"
             $ui.ProgText.Text = "$($p.Text)   (step $([math]::Min($p.Step + 1, $p.Total)) of $($p.Total))"
         } else { $ui.ProgBar.IsIndeterminate = $true; $ui.ProgPct.Text = ''; $ui.ProgText.Text = "Working: $script:progLabel ..." }
-    } elseif ($ui.ProgPanel.Visibility -eq 'Visible' -and $ui.ProgPct.Text -ne 'Done') {
-        $ui.ProgBar.IsIndeterminate = $false; $ui.ProgBar.Value = 100; $ui.ProgBar.Foreground = '#3FB950'
-        $ui.ProgPct.Text = 'Done'; $ui.ProgText.Text = [string][char]0x2713 + " Done: $script:progLabel"
+    } elseif ($finished) {
+        $ui.BusyText.Text = 'Ready'
+        if ($script:failedJob) { Set-GRWorkFailed $script:failedJob }
+        else {
+            $ui.ProgBar.IsIndeterminate = $false; $ui.ProgBar.Value = 100; $ui.ProgBar.Foreground = '#3FB950'
+            $ui.ProgPct.Text = 'Done'; $ui.ProgText.Text = [string][char]0x2713 + " Done: $script:progLabel"
+        }
     }
-    if ($script:jobs.Count -eq 0) { $ui.BusyText.Text = 'Ready' }
-    $logFile = Join-Path $here ("Logs\GameReady_{0:yyyyMMdd}.log" -f (Get-Date))
-    if (Test-Path $logFile) {
-        $text = Get-Content $logFile -Raw
-        if ($text -ne $ui.LogBox.Text) { $ui.LogBox.Text = $text; $ui.LogBox.ScrollToEnd() }
-    }
+    Update-GRLogView
 })
 
 function Confirm-GR([string]$Message) {
@@ -457,12 +508,23 @@ $ui.ShowToolsChk.Add_Click({ Show-GRLenovoRows })
 
 $ui.DrvScanBtn.Add_Click({
     $ui.DrvScanBtn.IsEnabled = $false; $ui.DrvInstallBtn.IsEnabled = $false
+    $wuRows.Clear(); $lenovoRows.Clear(); $script:lenovoAll = @()
+    $script:wuError = 'Checking Windows Update...'
+    $ui.LenovoTotal.Text = 'Checking catalog...'; $ui.NvidiaText.Text = ''
+    Update-GRDrvTotal
     Write-GRLog 'Driver scan started' | Out-Null
-    Start-GRWork -Label 'checking drivers' -Script {
-        @{ WU = @(Get-GRWindowsUpdateDrivers); Lenovo = @(Get-GRLenovoDriverList); Nvidia = Get-GRNvidiaDriver }
+    Start-GRWork -Modules 'Drivers' -Unlock 'DrvScanBtn' -OnError { $script:wuError = 'Scan failed. See Log.'; $ui.LenovoTotal.Text = ''; Update-GRDrvTotal } -Label 'checking drivers' -Script {
+        $r = @{ WU=@(); Lenovo=@(); Nvidia=$null; WUError='' }
+        try { $r.WU = @(Get-GRWindowsUpdateDrivers -ErrorAction Stop) }
+        catch { $r.WUError = 'Windows Update unavailable. Try again.'; Write-GRLog "Windows Update search failed: $_" | Out-Null }
+        try { $r.Lenovo = @(Get-GRLenovoDriverList) } catch { Write-GRLog "Lenovo catalog failed: $_" | Out-Null }
+        try { $r.Nvidia = Get-GRNvidiaDriver } catch { Write-GRLog "NVIDIA query failed: $_" | Out-Null }
+        $r
     } -OnDone {
         param($res)
         $r = $res[0]
+        $script:wuError = $r.WUError
+        if ($script:wuError) { Set-GRWorkFailed 'Windows Update search failed' }
         $wuRows.Clear()
         foreach ($u in $r.WU) {
             $row = New-Object GRRow; $row.Selected = [bool]$u.Default; $row.Id = $u.UpdateId; $row.Name = $u.Title
@@ -474,7 +536,8 @@ $ui.DrvScanBtn.Add_Click({
         $ui.LenovoTotal.Foreground = $(if (-not $r.Lenovo) { '#CCCCCC' } elseif ($n) { '#FF5A5A' } else { '#3FB950' })
         Show-GRLenovoRows
         $n = $r.Nvidia
-        $ui.NvidiaText.Text = "NVIDIA: $($n.Name)  driver $($n.NvidiaVersion)  (Windows version $($n.WindowsDriverVersion), VBIOS $($n.VBIOS)). $($n.Note)"
+        $ui.NvidiaText.Text = if ($n.NvidiaVersion) { "NVIDIA: $($n.Name)  driver $($n.NvidiaVersion)  (Windows version $($n.WindowsDriverVersion), VBIOS $($n.VBIOS)). $($n.Note)" }
+            elseif ($n.Name) { "NVIDIA: $($n.Name). $($n.Note)" } else { 'NVIDIA driver details unavailable.' }
         $ui.DrvScanBtn.IsEnabled = $true; $ui.DrvInstallBtn.IsEnabled = ($wuRows.Count -gt 0)
         Update-GRDrvTotal
         Write-GRLog ("Driver scan finished: {0} Windows Update driver(s), {1} Lenovo items" -f $wuRows.Count, @($r.Lenovo).Count) | Out-Null
@@ -483,12 +546,22 @@ $ui.DrvScanBtn.Add_Click({
 
 function Update-GRDrvTotal {
     $sel = @($wuRows | Where-Object Selected)
-    $ui.DrvTotal.Text = $(if ($wuRows.Count -eq 0) { 'No driver updates waiting' } elseif ($sel.Count) { "$($sel.Count) ticked" } else { 'Nothing ticked' })
-    $ui.DrvTotal.Foreground = $(if ($wuRows.Count -eq 0) { '#3FB950' } else { '#FF5A5A' })
+    $ui.DrvTotal.Text = $(if ($script:wuError) { $script:wuError } elseif ($wuRows.Count -eq 0) { 'No driver updates waiting' } elseif ($sel.Count) { "$($sel.Count) ticked" } else { 'Nothing ticked' })
+    $ui.DrvTotal.Foreground = $(if ($script:wuError) { '#CCCCCC' } elseif ($wuRows.Count -eq 0) { '#3FB950' } else { '#FF5A5A' })
     $ui.DrvGoBtn.Content = 'Install {0} driver(s)' -f $sel.Count
     $ui.DrvGoBtn.Visibility = $(if ($sel.Count -gt 0 -and $ui.DrvInstallBtn.IsEnabled) { 'Visible' } else { 'Collapsed' })
 }
-$ui.WuGrid.Add_PreviewMouseLeftButtonUp({ $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [action] { Update-GRDrvTotal }) | Out-Null })
+foreach ($grid in $ui.MainGrid,$ui.WuGrid,$ui.OrgGrid) {
+    $grid.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent,[Windows.RoutedEventHandler]{
+        param($sender,$eventArgs)
+        if ($eventArgs.OriginalSource -isnot [Windows.Controls.CheckBox]) { return }
+        switch ($sender.Name) {
+            'MainGrid' { Update-GRMainTotal }
+            'WuGrid' { Update-GRDrvTotal }
+            'OrgGrid' { Update-GROrgTotal }
+        }
+    },$true)
+}
 $ui.DrvGoBtn.Add_Click({ $ui.DrvInstallBtn.RaiseEvent((New-Object System.Windows.RoutedEventArgs ([System.Windows.Controls.Primitives.ButtonBase]::ClickEvent))) })
 
 $ui.DrvInstallBtn.Add_Click({
@@ -499,11 +572,16 @@ $ui.DrvInstallBtn.Add_Click({
     if (-not (New-GRRestorePoint 'before driver install')) { return }
     $ui.DrvInstallBtn.IsEnabled = $false; $ui.DrvGoBtn.Visibility = 'Collapsed'
     $ids = @($sel | ForEach-Object Id)
-    Start-GRWork -Label 'installing drivers' -Script { param($ids) Install-GRWindowsUpdateDrivers -UpdateIds $ids } -Arguments (, $ids) -OnDone {
+    $ui.DrvScanBtn.IsEnabled = $false; $ui.WuGrid.IsEnabled = $false
+    $wuRows.Clear(); $script:wuError = 'Installing selected drivers...'; Update-GRDrvTotal
+    Start-GRWork -Modules 'Drivers' -Unlock 'DrvScanBtn','WuGrid' -OnError { $script:wuError = 'Install failed. Scan again.'; Update-GRDrvTotal } -Label 'installing drivers' -Script { param($ids) Install-GRWindowsUpdateDrivers -UpdateIds $ids } -Arguments (, $ids) -OnDone {
         param($res)
-        $reboot = ($res | Select-Object -Last 1).RebootRequired
-        [GRMsg]::Show("Driver install finished. Restart required: $reboot`nSee the Log tab for each result.") | Out-Null
-        $ui.DrvScanBtn.IsEnabled = $true
+        $r = $res[-1]
+        $ui.DrvScanBtn.IsEnabled = $true; $ui.WuGrid.IsEnabled = $true
+        $script:wuError = "Installed $($r.Installed), failed $($r.Failed). Scan again to refresh."
+        if ($r.Failed) { Set-GRWorkFailed 'Driver installation incomplete' }
+        Update-GRDrvTotal
+        [GRMsg]::Show("$script:wuError Restart required: $($r.RebootRequired). See Log for details.") | Out-Null
     }
 })
 
@@ -535,7 +613,7 @@ function Start-GRIconWork([bool]$Restore) {
         else { 'Apply custom folder and file icons and sort Explorer folders by name, A-Z? This saves your previous settings and leaves your files and default apps in place.' }
     if (-not (Confirm-GR $message)) { return }
     $ui.Tabs.IsEnabled = $false
-    Start-GRWork -Label 'Explorer icons and order' -Script { param($undo) Set-GRExplorerLook -Restore:$undo } -Arguments @($Restore) -OnDone {
+    Start-GRWork -Modules 'Themes' -Unlock 'Tabs' -OnError { $ui.IconsResult.Text = 'Update failed. See Log for details.' } -Label 'Explorer icons and order' -Script { param($undo) Set-GRExplorerLook -Restore:$undo } -Arguments @($Restore) -OnDone {
         param($res)
         $ui.Tabs.IsEnabled = $true
         $ui.IconsResult.Text = if ($res) { [string]$res[-1] } else { 'Update incomplete. See the Log tab.' }

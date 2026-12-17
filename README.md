@@ -6,6 +6,12 @@ A Windows 11 desktop utility for themed workspaces, file organization, cleanup a
 
 Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a desktop shortcut and opens the app. Windows asks for administrator rights for system tools. Existing PC Tuner installations keep their local settings, logs and undo history. Use **Start PC Tuner.cmd** to run from a permanent portable folder.
 
+## Cleaning and diagnostics
+
+**Scan all drives** checks routine cleanup targets. Select **Deep Windows check** to include the slower Windows component store analysis. Review the selected rows before cleaning. Crash dumps, update downloads, game shaders, Recycle Bins and component cleanup start unchecked.
+
+**Tuning** shows saved CPU and GPU settings and matching Windows events from the past seven days. **Reset saved tuning** backs up supported settings first. **Undo boost** restores services. Reopen any apps that Boost closed manually.
+
 ## Themes
 
 ![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)
@@ -32,6 +38,6 @@ Raw logs, hardware readings, screenshots, journals and backup files remain local
 
 ## Development
 
-The app runs on Windows PowerShell 5.1. Run **Make PC Tuner zip.cmd** to package the allowlisted files. Run `build/Test-Explorer.ps1` for the isolated Explorer sorting test. `build/FolderGallery.ps1` checks icon rendering. The wallpaper generator is in `build/ThemeArt.cs`.
+The app runs on Windows PowerShell 5.1. Run **Make PC Tuner zip.cmd** to package the allowlisted files. Run `powershell.exe -NoProfile -STA -File .\build\Test-Menu.ps1` for the isolated menu tests. Separate tests in `build` cover cleanup, drivers, tuning, file review, organization and Explorer. `build/FolderGallery.ps1` checks icon rendering. The wallpaper generator is in `build/ThemeArt.cs`.
 
 For a new official update, increment `VERSION`, add a matching changelog entry and push the reviewed changes to main. Run `powershell.exe -NoProfile -File .\build\Publish-Release.ps1 -Publish` from the publisher's Windows profile. The release script validates the signing key, builds and tests the package, then uploads it as a draft before publishing. Without `-Publish` it builds and tests locally. The private key is protected by Windows DPAPI outside the repository. Keep the publisher profile backed up.

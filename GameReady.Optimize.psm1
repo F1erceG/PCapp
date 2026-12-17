@@ -73,12 +73,15 @@ function Invoke-GRNetworkTest {
     param([string[]]$Targets = @('1.1.1.1', '8.8.8.8'), [int]$Count = 20)
     foreach ($t in $Targets) {
         $times = @(); $lost = 0
-        for ($i = 0; $i -lt $Count; $i++) {
-            $p = New-Object System.Net.NetworkInformation.Ping
-            try { $r = $p.Send($t, 1000); if ($r.Status -eq 'Success') { $times += $r.RoundtripTime } else { $lost++ } } catch { $lost++ }
-            Start-Sleep -Milliseconds 200
-        }
-        $avg = if ($times) { ($times | Measure-Object -Average).Average } else { 0 }
+        $p = New-Object System.Net.NetworkInformation.Ping
+        try {
+            for ($i = 0; $i -lt $Count; $i++) {
+                try { $r = $p.Send($t, 1000); if ($r.Status -eq 'Success') { $times += $r.RoundtripTime } else { $lost++ } } catch { $lost++ }
+                if ($i + 1 -lt $Count) { Start-Sleep -Milliseconds 200 }
+            }
+        } finally { $p.Dispose() }
+        if ($times.Count -eq 0) { Write-GRLog "NETWORK $t - no replies, loss $lost/$Count"; continue }
+        $avg = ($times | Measure-Object -Average).Average
         $jitter = 0
         if ($times.Count -gt 1) { $d = for ($k = 1; $k -lt $times.Count; $k++) { [math]::Abs($times[$k] - $times[$k - 1]) }; $jitter = ($d | Measure-Object -Average).Average }
         $line = '{0}: avg {1:N0} ms, min {2} ms, max {3} ms, jitter {4:N1} ms, loss {5}/{6}' -f $t, $avg,

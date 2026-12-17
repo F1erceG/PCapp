@@ -114,6 +114,7 @@ function Initialize-GRWindowStyle {
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
   <Style TargetType="DataGridCell">
+    <Setter Property="ToolTip" Value="{Binding Content.Text, RelativeSource={RelativeSource Self}}"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
     <Setter Property="Template">
       <Setter.Value>

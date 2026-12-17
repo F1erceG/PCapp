@@ -428,6 +428,24 @@ function Write-GRIconFile([string]$Path, [byte[]]$Bytes, [IO.FileAttributes]$Att
     } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
 }
 
+function Get-GRFolderIconText([string]$Old, [string]$Icon) {
+    $keep = @($Old -split '\r?\n' | Where-Object { $_ -match '^\s*(LocalizedResourceName=|InfoTip=@%SystemRoot%\\)' })
+    (@('[.ShellClassInfo]') + $keep + @('; PC Tuner icon', "IconResource=$Icon,0", "IconFile=$Icon", 'IconIndex=0', '')) -join "`r`n"
+}
+
+function Test-GRFolderIconCurrent([string]$Folder, [string]$Category, [string]$Palette) {
+    # Preview is strictly read-only. Missing artwork or lost shell attributes need a repair.
+    $icon = Get-GRIconPath $Category $Palette
+    $ini = Join-Path $Folder 'desktop.ini'
+    if (-not [IO.File]::Exists($icon) -or -not [IO.File]::Exists($ini)) { return $false }
+    try {
+        $text = [IO.File]::ReadAllText($ini)
+        (([IO.File]::GetAttributes($Folder) -band [IO.FileAttributes]::ReadOnly) -and
+            (([IO.File]::GetAttributes($ini) -band 6) -eq 6) -and
+            $text -ceq (Get-GRFolderIconText $text $icon))
+    } catch { $false }
+}
+
 function Set-GRFolderIcon([string]$Folder, [string]$Category, [string]$IconDir) {
     if (Test-GRFolderIconable $Folder) { return }
     if ($Category -notin (Get-GRIconCategories)) { $Category = 'Other' }
@@ -436,10 +454,9 @@ function Set-GRFolderIcon([string]$Folder, [string]$Category, [string]$IconDir) 
     if (-not [IO.File]::Exists($icon)) { throw "Missing $Category icon" }
     $ini = Join-Path $Folder 'desktop.ini'
     $old = if ([IO.File]::Exists($ini)) { [IO.File]::ReadAllText($ini) } else { '' }
-    $keep = @($old -split '\r?\n' | Where-Object { $_ -match '^\s*(LocalizedResourceName=|InfoTip=@%SystemRoot%\\)' })
-    $text = (@('[.ShellClassInfo]') + $keep + @('; PC Tuner icon', "IconResource=$icon,0", "IconFile=$icon", 'IconIndex=0', '')) -join "`r`n"
+    $text = Get-GRFolderIconText $old $icon
     $attrs = [IO.File]::GetAttributes($Folder)
-    if ($text -ceq $old -and ($attrs -band [IO.FileAttributes]::ReadOnly)) { return }
+    if ($text -ceq $old -and ($attrs -band [IO.FileAttributes]::ReadOnly) -and ([IO.File]::GetAttributes($ini) -band 6) -eq 6) { return }
     $state = Get-GRIconSnapshot $Folder
     $bytes = [Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($text)
     [IO.File]::SetAttributes($Folder, ($attrs -bor [IO.FileAttributes]::ReadOnly))
@@ -451,24 +468,24 @@ function Set-GRFolderIcon([string]$Folder, [string]$Category, [string]$IconDir) 
 }
 
 function Restore-GRFolderIcon($State) {
-    if (-not (Test-GRFolderPath $State.Path)) { return }
+    if (-not (Test-GRFolderPath $State.Path)) { return $false }
     $ini = Join-Path $State.Path 'desktop.ini'
-    if ([IO.File]::Exists($ini)) {
-        if ((Test-GRFolderIconable $State.Path) -or -not (Test-GRManagedIcon ([IO.File]::ReadAllText($ini)))) { return }
-        if ($null -ne $State.OriginalBytes) {
-            Write-GRIconFile $ini ([Convert]::FromBase64String($State.OriginalBytes)) $State.IniAttributes
-        } elseif ($State.OriginalIni) {
-            # Journals from earlier versions contain text only.
-            Write-GRIconFile $ini ([Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($State.OriginalIni)) 'Hidden, System'
-        } else {
-            [IO.File]::SetAttributes($ini, 'Normal')
-            [IO.File]::Delete($ini)
-        }
+    if (-not [IO.File]::Exists($ini)) { return $false }
+    if ((Test-GRFolderIconable $State.Path) -or -not (Test-GRManagedIcon ([IO.File]::ReadAllText($ini)))) { return $false }
+    if ($null -ne $State.OriginalBytes) {
+        Write-GRIconFile $ini ([Convert]::FromBase64String($State.OriginalBytes)) $State.IniAttributes
+    } elseif ($State.OriginalIni) {
+        # Journals from earlier versions contain text only.
+        Write-GRIconFile $ini ([Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($State.OriginalIni)) 'Hidden, System'
+    } else {
+        [IO.File]::SetAttributes($ini, 'Normal')
+        [IO.File]::Delete($ini)
     }
     if (-not $State.HadReadOnly) {
         $attrs = [IO.File]::GetAttributes($State.Path)
         [IO.File]::SetAttributes($State.Path, ($attrs -band (-bnot [IO.FileAttributes]::ReadOnly)))
     }
+    $true
 }
 
 function Set-GRThemeFolderIcons([string]$Palette) {
@@ -479,6 +496,7 @@ function Set-GRThemeFolderIcons([string]$Palette) {
         foreach ($s in $saved) { $original[$s.Path] = $s }
     }
     $plan = @(Get-GRFolderColorPlan -Theme)
+    $oldCount = $original.Count
     $n = 0
     if ($Palette -ne 'Default') {
         # Save the pre-theme state before the first write. Keep it across theme changes.
@@ -491,8 +509,10 @@ function Set-GRThemeFolderIcons([string]$Palette) {
                 $original[$p] = Get-GRIconSnapshot $p
             } catch { $row.Default = $false }
         }
-        $json = ConvertTo-Json -InputObject @($original.Values) -Depth 4
-        Write-GRIconFile $script:ThemeIconBackup ([Text.Encoding]::UTF8.GetBytes($json)) 'Normal'
+        if ($original.Count -ne $oldCount) {
+            $json = ConvertTo-Json -InputObject @($original.Values) -Depth 4
+            Write-GRIconFile $script:ThemeIconBackup ([Text.Encoding]::UTF8.GetBytes($json)) 'Normal'
+        }
     }
     foreach ($row in $plan) {
         if (-not $row.Default) { continue }
@@ -512,7 +532,7 @@ function Set-GRThemeFolderIcons([string]$Palette) {
                 if (-not [IO.Directory]::Exists($p)) { continue }
                 if (-not (Test-GRFolderPath $p)) { continue }
                 if (Test-GRFolderIconable $p) { continue }
-                Restore-GRFolderIcon $original[$p]
+                if (Restore-GRFolderIcon $original[$p]) { $n++ }
                 $original.Remove($p)
             } catch { Write-GRLog "THEME folder restore skipped: $p ($($_.Exception.Message))" | Out-Null }
         }
@@ -550,9 +570,11 @@ function Get-GROrganizePlan([string]$Which) {
     if ($Which -eq 'everything') { $rows += @(Get-GRLibraryPlan) }
     if ($Which -in 'folder colors','everything') { $rows += @(Get-GRFolderColorPlan) }
     $seen = @{}
+    $palette = Get-GRActivePalette
     $distinct = foreach ($row in $rows) {
         if ($seen[$row.Source]) { continue }
         $seen[$row.Source] = $true
+        if ($row.Action -eq 'Icon' -and (Test-GRFolderIconCurrent $row.Source $row.Category $palette)) { continue }
         if ($row.Action -eq 'Move') {
             try { if (-not (Get-GRUniqueDestination $row.Source $row.Dest)) { continue } } catch { continue }
         }
@@ -563,6 +585,7 @@ function Get-GROrganizePlan([string]$Which) {
 
 function Invoke-GROrganize {
     param([object[]]$Rows)
+    if (-not $Rows) { return 0 }
     [void][IO.Directory]::CreateDirectory($script:JournalDir)
     $dir = Update-GRIconPalette (Get-GRActivePalette)
     $journal = New-Object System.Collections.ArrayList
@@ -619,41 +642,65 @@ function Invoke-GROrganize {
         ConvertTo-Json -InputObject @($journal) -Depth 4 | Set-Content -LiteralPath $file -Encoding UTF8 -ErrorAction Stop
         Update-GRShellIcons
     }
-    if (@($Rows | Where-Object { $_.Action -ne 'Icon' -and [IO.Path]::GetDirectoryName($_.Source) -eq $script:Desktop }).Count) { Invoke-GRDesktopArrange | Out-Null }
+    if (@($journal | Where-Object { $_.Action -eq 'Move' -and [IO.Path]::GetDirectoryName($_.From) -eq $script:Desktop }).Count) { Invoke-GRDesktopArrange | Out-Null }
     Set-GRProgress $ordered.Count $ordered.Count 'Finished'
     Write-GRLog "ORGANIZE done: $($journal.Count) changes" | Out-Null
     $journal.Count
 }
 
 function Undo-GROrganize {
-    # Reverses the most recent organize run, newest change first.
-    $file = Get-ChildItem $script:JournalDir -Filter 'journal_*.json' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+    $file = Get-ChildItem -LiteralPath $script:JournalDir -Filter 'journal_*.json' -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
     if (-not $file) { Write-GRLog 'ORGANIZE undo: nothing to undo' | Out-Null; return 0 }
-    # PowerShell 5.1 returns a JSON array as ONE object - enumerate it so each entry is separate
     $entries = @((Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json) | ForEach-Object { $_ })
     [array]::Reverse($entries)
-    $i = 0
+    $i = 0; $count = 0
+    $pending = New-Object System.Collections.ArrayList
     foreach ($e in $entries) {
         Set-GRProgress $i $entries.Count "Undoing: $($e.Action)"; $i++
         try {
             switch ($e.Action) {
-                'Move' { if ((Test-Path -LiteralPath $e.To) -and -not (Test-Path -LiteralPath $e.From)) { Move-Item -LiteralPath $e.To -Destination $e.From -ErrorAction Stop } }
-                'RmDir' { if (-not (Test-Path -LiteralPath $e.Path)) { New-Item -ItemType Directory -Path $e.Path -Force | Out-Null } }
+                'Move' {
+                    if (-not [IO.File]::Exists($e.To)) { continue }
+                    if (Test-Path -LiteralPath $e.From) {
+                        # Preserve both files and keep the conflict available for a later retry.
+                        $pending.Insert(0, $e)
+                        continue
+                    }
+                    Move-Item -LiteralPath $e.To -Destination $e.From -ErrorAction Stop
+                    $count++
+                }
+                'RmDir' {
+                    if (-not (Test-Path -LiteralPath $e.Path)) {
+                        [void][IO.Directory]::CreateDirectory($e.Path)
+                        $count++
+                    }
+                }
                 'MkDir' {
                     # Delete only an actually empty folder we made. A subsequent user file always wins.
                     if ((Test-Path -LiteralPath $e.Path) -and -not (Get-ChildItem -LiteralPath $e.Path -Force -ErrorAction Stop)) {
                         [IO.Directory]::Delete($e.Path, $false)
+                        $count++
+                    } elseif (@($pending | Where-Object { $_.To -and [IO.Path]::GetDirectoryName($_.To) -eq $e.Path }).Count) {
+                        $pending.Insert(0, $e)
                     }
                 }
-                'Icon' { Restore-GRFolderIcon $e }
+                'Icon' { if (Restore-GRFolderIcon $e) { $count++ } }
             }
-        } catch { Write-GRLog "ORGANIZE undo error: $($_.Exception.Message)" | Out-Null }
+        } catch {
+            $pending.Insert(0, $e)
+            Write-GRLog "ORGANIZE undo error: $($_.Exception.Message)" | Out-Null
+        }
     }
-    Rename-Item -LiteralPath $file.FullName -NewName ($file.Name -replace '^journal_', 'undone_')
-    Update-GRShellIcons
+    if ($pending.Count) {
+        $json = ConvertTo-Json -InputObject @($pending) -Depth 4
+        Write-GRIconFile $file.FullName ([Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($json)) 'Normal'
+    } else {
+        Rename-Item -LiteralPath $file.FullName -NewName ($file.Name -replace '^journal_', 'undone_') -ErrorAction Stop
+    }
+    if ($count) { Update-GRShellIcons }
     Set-GRProgress $entries.Count $entries.Count 'Finished'
-    Write-GRLog "ORGANIZE undo done: $($entries.Count) changes reversed" | Out-Null
-    $entries.Count
+    Write-GRLog "ORGANIZE undo done: $count changes reversed, $($pending.Count) pending" | Out-Null
+    $count
 }
 
 function Update-GRShellIcons {

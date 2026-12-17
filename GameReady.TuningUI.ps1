@@ -1,37 +1,52 @@
-# Tuning tab wiring (dot-sourced by GameReady.ps1).
+﻿# Tuning tab wiring. A failed job skips OnDone and unlocks the affected controls.
 Import-Module (Join-Path $here 'GameReady.Tuning.psm1') -DisableNameChecking
 
 function Update-GRTuningRows {
-    Start-GRWork -Label 'reading tuning status' -Script { Get-GRTuningStatus } -OnDone {
+    $ui.TuneRefreshBtn.IsEnabled = $false
+    $ui.TuneStockBtn.IsEnabled = $false
+    $ui.TuneRestoreBtn.IsEnabled = $false
+    Start-GRWork -Modules 'Tuning' -Unlock 'TuneRefreshBtn' -Label 'reading tuning status' -Script { Get-GRTuningStatus } -OnDone {
         param($res)
         $tuneRows.Clear()
-        foreach ($r in $res) { $row = New-Object GRRow; $row.Name = $r.Item; $row.Info = $r.Status; $row.Note = $r.Detail; $tuneRows.Add($row) }
+        foreach ($r in $res) {
+            $row = New-Object GRRow; $row.Name = $r.Item; $row.Info = $r.Status; $row.Note = $r.Detail; $tuneRows.Add($row)
+            if ($r.Item -eq 'Reset available') {
+                $ui.TuneStockBtn.Tag = $r
+                $ui.TuneStockBtn.IsEnabled = $r.CanReset
+                $ui.TuneRestoreBtn.IsEnabled = $r.CanRestore
+            }
+        }
+        $ui.TuneRefreshBtn.IsEnabled = $true
     }
 }
-
 $ui.ReminderChk.IsChecked = Get-GRWeeklyReminder
-$ui.ReminderChk.Add_Click({ Set-GRWeeklyReminder -On ([bool]$ui.ReminderChk.IsChecked) | Out-Null })
-
+$ui.ReminderChk.Add_Click({
+    try { Set-GRWeeklyReminder -On ([bool]$ui.ReminderChk.IsChecked) }
+    catch {
+        $ui.ReminderChk.IsChecked = Get-GRWeeklyReminder
+        [GRMsg]::Show("Weekly reminder update failed. $($_.Exception.Message)") | Out-Null
+    }
+})
 $ui.TuneRefreshBtn.Add_Click({ Update-GRTuningRows })
-
 $ui.TuneStockBtn.Add_Click({
-    if (-not (Confirm-GR "Put CPU and GPU back to stock?`n`n - CPU: ThrottleStop offsets set to 0 mV`n - GPU: Afterburner startup curve set to stock (profile 1)`n`nYour current settings are backed up first; use 'Restore my tuning' to get them back.")) { return }
-    Start-GRWork -Label 'going back to stock' -Script { Set-GRTuningStock } -OnDone {
-        param($res)
-        [GRMsg]::Show("Done. CPU offsets are 0 mV and Afterburner restarted with stock startup settings.`n`nTo be sure the GPU is stock right now: in Afterburner click Reset (circular arrow) and then Apply (check mark).") | Out-Null
+    $info = $ui.TuneStockBtn.Tag
+    $message = "Back up and change these saved settings?`n`n$($info.Status)`n`nRunning tools will restart. Stopped tools will stay stopped."
+    if ($info.Profile1) { $message += "`n`nAfterburner defaults are unavailable. Use profile 1 only if you have verified its settings." }
+    if (-not (Confirm-GR $message)) { return }
+    $ui.TuneStockBtn.IsEnabled = $false; $ui.TuneRestoreBtn.IsEnabled = $false; $ui.TuneRefreshBtn.IsEnabled = $false
+    Start-GRWork -Modules 'Tuning' -Unlock 'TuneRefreshBtn' -Label 'resetting saved settings' -Arguments @([bool]$info.Profile1) -Script {
+        param($allow) Set-GRTuningStock -AllowProfile1:$allow
+    } -OnDone {
+        [GRMsg]::Show('Saved settings updated. Check the running tools to verify live values.') | Out-Null
         Update-GRTuningRows
     }
 })
-
 $ui.TuneRestoreBtn.Add_Click({
-    if (-not (Confirm-GR 'Restore the tuning settings from the last backup (made when you clicked Back to stock)?')) { return }
-    Start-GRWork -Label 'restoring tuning' -Script { Restore-GRTuning } -OnDone {
-        param($res)
-        if ($res -and $res[-1]) {
-            [GRMsg]::Show("Restored. ThrottleStop re-applied your saved undervolt.`n`nFor the GPU: in Afterburner click profile 5 and then Apply (check mark).") | Out-Null
-        } else { [GRMsg]::Show('No backup found - nothing changed.') | Out-Null }
+    if (-not (Confirm-GR 'Restore saved settings from your latest tuning backup? Running tools will restart.')) { return }
+    $ui.TuneStockBtn.IsEnabled = $false; $ui.TuneRestoreBtn.IsEnabled = $false; $ui.TuneRefreshBtn.IsEnabled = $false
+    Start-GRWork -Modules 'Tuning' -Unlock 'TuneRefreshBtn' -Label 'restoring tuning' -Script { Restore-GRTuning } -OnDone {
+        [GRMsg]::Show('Saved settings restored. Check the running tools to verify live values.') | Out-Null
         Update-GRTuningRows
     }
 })
-
 Update-GRTuningRows

@@ -53,80 +53,127 @@ function Get-GRBoostPlan {
     # What Boost would do right now (read-only).
     $plan = @()
     foreach ($pattern in $script:BoostServices.Keys) {
-        foreach ($s in Get-Service -Name $pattern -ErrorAction SilentlyContinue) {
+        foreach ($s in Get-Service -Name $pattern -ErrorAction Ignore) {
             if ($s.Status -eq 'Running') { $plan += [pscustomobject]@{ Kind = 'Service'; Name = $s.Name; Display = $s.DisplayName; Why = $script:BoostServices[$pattern] } }
         }
     }
-    $edgeHasWindow = [bool](Get-Process msedge -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 })
+    $edgeHasWindow = [bool](Get-Process msedge -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 })
     foreach ($name in $script:BoostProcesses.Keys) {
         if ($script:Protected -contains $name) { continue }
         if ($name -eq 'msedge' -and $edgeHasWindow) { continue }
-        $procs = @(Get-Process -Name $name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 })
+        $procs = @(Get-Process -Name $name -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -eq 0 })
         if ($procs) { $plan += [pscustomobject]@{ Kind = 'App'; Name = $name; Display = "$name ($($procs.Count) process(es))"; Why = $script:BoostProcesses[$name] } }
     }
     $plan
 }
 
+function Save-GRBoostData($Data,[string]$Path) {
+    $text = ConvertTo-Json -InputObject $Data -Depth 5
+    $tmp = "$Path.$([guid]::NewGuid().ToString('N')).tmp"
+    try {
+        [IO.File]::WriteAllText($tmp,$text,[Text.Encoding]::UTF8)
+        if ([IO.File]::Exists($Path)) { [IO.File]::Replace($tmp,$Path,[NullString]::Value) }
+        else { [IO.File]::Move($tmp,$Path) }
+    } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+}
+
 function Invoke-GRBoost {
-    # The CPU undervolt depends on ThrottleStop running; start it if it isn't.
-    if (-not (Get-Process ThrottleStop -ErrorAction SilentlyContinue) -and (Get-ScheduledTask -TaskName 'ThrottleStop' -ErrorAction SilentlyContinue)) {
-        Start-ScheduledTask -TaskName 'ThrottleStop'
-        Write-GRLog 'BOOST: ThrottleStop was not running - started it (CPU undervolt)'
+    $failed = 0; $apps = 0; $stopped = 0
+    if (-not (Get-Process ThrottleStop -ErrorAction Ignore)) {
+        $task = Get-ScheduledTask -TaskName 'ThrottleStop' -ErrorAction Ignore
+        if ($task -and $task.State -eq 'Ready') {
+            try {
+                Start-ScheduledTask -TaskName 'ThrottleStop' -ErrorAction Stop
+                Write-GRLog 'BOOST requested ThrottleStop startup' | Out-Null
+            } catch { $failed++; Write-GRLog "BOOST ThrottleStop startup failed: $_" | Out-Null }
+        }
     }
-    # Keep unwanted apps out of startup (some add themselves back after updates).
-    if (Test-Path $script:StartupFile) { $n = Remove-GRStartupApps; if ($n) { Write-GRLog "BOOST: removed $n startup entr(ies) that came back" } }
+    if (Test-Path -LiteralPath $script:StartupFile) { Remove-GRStartupApps | Out-Null }
+    $services = @()
+    if ([IO.File]::Exists($script:StateFile)) {
+        $services = @(([IO.File]::ReadAllText($script:StateFile) | ConvertFrom-Json -ErrorAction Stop).Services | Where-Object { $_ })
+    }
     $plan = @(Get-GRBoostPlan)
-    $stopped = @()
     $i = 0
     foreach ($p in $plan) {
         Set-GRProgress $i $plan.Count "Game Boost: pausing $($p.Display)"; $i++
         try {
             if ($p.Kind -eq 'Service') {
-                Stop-Service -Name $p.Name -Force -ErrorAction Stop
-                $stopped += $p.Name
-                Write-GRLog "BOOST stopped service: $($p.Name) - $($p.Why)"
+                # Write the undo record before changing a service. Do not cascade into dependent services.
+                $services = @($services + $p.Name | Select-Object -Unique)
+                Save-GRBoostData @{Services=$services;Time=(Get-Date).ToString('s')} $script:StateFile
+                Stop-Service -Name $p.Name -ErrorAction Stop
+                $stopped++
             } else {
-                Get-Process -Name $p.Name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -eq 0 } | Stop-Process -Force -ErrorAction Stop
-                Write-GRLog "BOOST closed background app: $($p.Name) - $($p.Why)"
+                $procs = @(Get-Process -Name $p.Name -ErrorAction Ignore)
+                if (-not $procs -or ($procs | Where-Object MainWindowHandle -ne 0)) { continue }
+                $procs | Stop-Process -Force -ErrorAction Stop
+                $apps++
             }
-        } catch { Write-GRLog "BOOST could not pause $($p.Name): $($_.Exception.Message)" }
+            Write-GRLog "BOOST paused $($p.Name)" | Out-Null
+        } catch { $failed++; Write-GRLog "BOOST could not pause $($p.Name): $_" | Out-Null }
     }
-    $prev = if (Test-Path $script:StateFile) { @((Get-Content $script:StateFile -Raw | ConvertFrom-Json).Services) } else { @() }
-    @{ Services = @($prev + $stopped | Select-Object -Unique); Time = (Get-Date).ToString('s') } | ConvertTo-Json | Set-Content $script:StateFile
     Set-GRProgress $plan.Count $plan.Count 'Game Boost finished'
-    Write-GRLog ("BOOST done: {0} services stopped, {1} background apps closed" -f $stopped.Count, @($plan | Where-Object Kind -eq 'App').Count)
-    [pscustomobject]@{ Services = $stopped.Count; Apps = @($plan | Where-Object Kind -eq 'App').Count }
+    Write-GRLog "BOOST paused $stopped services, closed $apps apps, $failed failures" | Out-Null
+    [pscustomobject]@{ Services=$stopped; Apps=$apps; Failed=$failed }
 }
 
 function Undo-GRBoost {
-    if (-not (Test-Path $script:StateFile)) { Write-GRLog 'BOOST undo: nothing to undo'; return 0 }
-    $names = @((Get-Content $script:StateFile -Raw | ConvertFrom-Json).Services)
-    $i = 0
-    foreach ($n in $names) {
-        Set-GRProgress $i $names.Count "Restarting $n"; $i++
-        try { Start-Service -Name $n -ErrorAction Stop; Write-GRLog "BOOST undo started: $n" } catch { Write-GRLog "BOOST undo: $n did not start ($($_.Exception.Message)) - Windows starts it again when needed" }
+    $changed = 0; $pending = @()
+    if ([IO.File]::Exists($script:StateFile)) {
+        $names = @(([IO.File]::ReadAllText($script:StateFile) | ConvertFrom-Json -ErrorAction Stop).Services | Where-Object { $_ })
+        foreach ($name in $names) {
+            Set-GRProgress $changed $names.Count "Restarting $name"
+            try {
+                if ($name -match '[\*\?\[\]]' -or -not ($script:BoostServices.Keys | Where-Object { $name -like $_ })) { throw 'Unexpected service in undo state' }
+                if ((Get-Service -Name $name -ErrorAction Stop).Status -ne 'Running') {
+                    Start-Service -Name $name -ErrorAction Stop
+                    $changed++
+                }
+            } catch { $pending += $name; Write-GRLog "BOOST undo failed for $name : $_" | Out-Null }
+        }
+        if ($pending) { Save-GRBoostData @{Services=$pending} $script:StateFile }
+        else { Remove-Item -LiteralPath $script:StateFile -Force -ErrorAction Stop }
     }
-    Remove-Item $script:StateFile -Force
-    Set-GRProgress $names.Count $names.Count 'Undo finished'
-    Write-GRLog 'BOOST undo done (closed apps such as Widgets/Phone Link reopen when you use them)'
-    $names.Count
+    [pscustomobject]@{Changed=$changed;Failed=$pending.Count}
 }
 
-# Optional: boost automatically 2 minutes after you log in.
 $script:AutoTask = 'GameReady auto boost'
-function Get-GRAutoBoost { [bool](Get-ScheduledTask -TaskName $script:AutoTask -ErrorAction SilentlyContinue) }
-function Set-GRAutoBoost {
-    param([bool]$On)
-    if (-not $On) { Unregister-ScheduledTask -TaskName $script:AutoTask -Confirm:$false -ErrorAction SilentlyContinue; Write-GRLog 'Auto boost turned off'; return }
-    $mod = Join-Path $PSScriptRoot 'GameReady.Boost.psm1'
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"Import-Module '$mod' -DisableNameChecking; Invoke-GRBoost | Out-Null`""
-    $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-    $trigger.Delay = 'PT2M'
-    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest -LogonType Interactive
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
-    Register-ScheduledTask -TaskName $script:AutoTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'PC Tuner Game Boost at logon (stops, never disables, background services).' -Force | Out-Null
-    Write-GRLog 'Auto boost turned on (2 minutes after logon)'
+$script:MaintTask = 'GameReady weekly maintenance'
+function Test-GRBoostTask([string]$Name) {
+    $t = Get-ScheduledTask -TaskName $Name -ErrorAction Ignore
+    [bool]($t -and $t.State -ne 'Disabled')
+}
+function Get-GRAutoBoost { Test-GRBoostTask $script:AutoTask }
+function Get-GRAutoMaintenance { Test-GRBoostTask $script:MaintTask }
+function Set-GRAutoBoost([bool]$On) { Set-GRBoostTask $script:AutoTask $On }
+function Set-GRAutoMaintenance([bool]$On) { Set-GRBoostTask $script:MaintTask $On }
+function Set-GRBoostTask([string]$Name,[bool]$On) {
+    $ErrorActionPreference = 'Stop'
+    if ($On) {
+        $user = "$env:USERDOMAIN\$env:USERNAME"
+        if ($Name -eq $script:AutoTask) {
+            $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
+            $trigger.Delay = 'PT2M'
+            $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+            $command = 'Invoke-GRBoost | Out-Null'
+        } else {
+            $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '19:00'
+            $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
+            $command = 'Invoke-GRAutoMaintenance'
+        }
+        $mod = $PSCommandPath.Replace("'","''")
+        $log = (Join-Path $PSScriptRoot 'Logs\automation.log').Replace("'","''")
+        $cmd = "`$ErrorActionPreference='Stop'; try { Import-Module '$mod' -DisableNameChecking; $command } catch { Add-Content -LiteralPath '$log' -Value ((Get-Date -Format s) + ' ' + `$_.Exception.Message); exit 1 }"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+        $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand $encoded"
+        $principal = New-ScheduledTaskPrincipal -UserId $user -RunLevel Highest -LogonType Interactive
+        Register-ScheduledTask -TaskName $Name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Description "PC Tuner $Name" -Force | Out-Null
+    } elseif (Get-ScheduledTask -TaskName $Name -ErrorAction Ignore) {
+        Unregister-ScheduledTask -TaskName $Name -Confirm:$false
+    }
+    if ((Test-GRBoostTask $Name) -ne $On) { throw "$Name state did not change." }
+    Write-GRLog "$Name enabled: $On" | Out-Null
 }
 
 # ---- Startup apps you chose not to start with Windows. Removed from the Run keys (documented startup location);
@@ -153,25 +200,31 @@ function Remove-GRStartupApps {
             if (-not ($backup | Where-Object { $_.Key -eq $key -and $_.Name -eq $p.Name })) {
                 $backup += [pscustomobject]@{ Key = $key; Name = $p.Name; Value = [string]$p.Value }
             }
+            Save-GRBoostData $backup $script:StartupFile
             try { Remove-ItemProperty -Path $key -Name $p.Name -ErrorAction Stop; $removed++; Write-GRLog "STARTUP removed: $($p.Name)" | Out-Null }
             catch { Write-GRLog "STARTUP could not remove $($p.Name): $($_.Exception.Message)" | Out-Null }
         }
     }
-    ConvertTo-Json -InputObject @($backup) | Set-Content $script:StartupFile
+    if ($backup) { Save-GRBoostData $backup $script:StartupFile }
     $removed
 }
 
 function Restore-GRStartupApps {
-    if (-not (Test-Path $script:StartupFile)) { Write-GRLog "STARTUP restore: nothing backed up" | Out-Null; return 0 }
-    $raw = Get-Content $script:StartupFile -Raw | ConvertFrom-Json
-    if ($raw.PSObject.Properties.Name -contains 'value') { $raw = $raw.value }   # older wrapped format
-    $backup = @($raw | ForEach-Object { $_ })
-    foreach ($b in $backup) {
-        try { New-ItemProperty -Path $b.Key -Name $b.Name -Value $b.Value -PropertyType String -Force -ErrorAction Stop | Out-Null; Write-GRLog "STARTUP restored: $($b.Name)" | Out-Null }
-        catch { Write-GRLog "STARTUP restore failed: $($b.Name): $($_.Exception.Message)" | Out-Null }
+    $changed = 0; $pending = @()
+    if ([IO.File]::Exists($script:StartupFile)) {
+        $raw = [IO.File]::ReadAllText($script:StartupFile) | ConvertFrom-Json -ErrorAction Stop
+        if ($raw.PSObject.Properties.Name -contains 'value') { $raw = $raw.value }
+        foreach ($b in $raw) {
+            try {
+                if ($b.Key -notin $script:RunKeys -or -not ($script:StartupBlock | Where-Object { $b.Name -like $_ })) { throw 'Unrecognized startup entry' }
+                New-ItemProperty -LiteralPath $b.Key -Name $b.Name -Value $b.Value -PropertyType String -Force -ErrorAction Stop | Out-Null
+                $changed++
+            } catch { $pending += $b; Write-GRLog "STARTUP restore failed for $($b.Name): $_" | Out-Null }
+        }
+        if ($pending) { Save-GRBoostData $pending $script:StartupFile }
+        else { Remove-Item -LiteralPath $script:StartupFile -Force -ErrorAction Stop }
     }
-    Remove-Item $script:StartupFile -Force
-    $backup.Count
+    [pscustomobject]@{Changed=$changed;Failed=$pending.Count}
 }
 
 # ---- Lean services: permanently DISABLE services you don't need (Undo restores the original startup types).
@@ -188,30 +241,45 @@ $script:LeanServices = [ordered]@{
     'DiagTrack'        = 'Telemetry - Microsoft gives no guidance; disabled because you asked for no background telemetry'
 }
 function Set-GRLeanServices {
-    $backup = if (Test-Path $script:LeanFile) { Get-Content $script:LeanFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
-    $i = 0
+    $backup = if ([IO.File]::Exists($script:LeanFile)) { [IO.File]::ReadAllText($script:LeanFile) | ConvertFrom-Json -ErrorAction Stop } else { [pscustomobject]@{} }
+    $i = 0; $changed = 0; $failed = 0
     foreach ($name in $script:LeanServices.Keys) {
         Set-GRProgress $i $script:LeanServices.Count "Disabling $name"; $i++
-        $svc = Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction SilentlyContinue
-        if (-not $svc) { Write-GRLog "LEAN $name not present"; continue }
-        if (-not ($backup.PSObject.Properties.Name -contains $name)) { $backup | Add-Member -NotePropertyName $name -NotePropertyValue $svc.StartMode }
         try {
-            Stop-Service -Name $name -Force -ErrorAction SilentlyContinue
+            $svc = Get-CimInstance Win32_Service -Filter "Name='$name'" -ErrorAction Stop
+            if (-not $svc -or $svc.StartMode -eq 'Disabled') { continue }
+            if (-not $backup.PSObject.Properties[$name]) {
+                $backup | Add-Member -NotePropertyName $name -NotePropertyValue ([pscustomobject]@{ Mode=$svc.StartMode; Running=($svc.State -eq 'Running') })
+            }
+            Save-GRBoostData $backup $script:LeanFile
+            if ($svc.State -eq 'Running') { Stop-Service -Name $name -ErrorAction Stop }
             Set-Service -Name $name -StartupType Disabled -ErrorAction Stop
-            Write-GRLog "LEAN disabled: $name ($($script:LeanServices[$name])); was $($svc.StartMode)"
-        } catch { Write-GRLog "LEAN could not disable $name : $($_.Exception.Message)" }
+            $changed++
+            Write-GRLog "LEAN disabled $name ($($script:LeanServices[$name]))" | Out-Null
+        } catch { $failed++; Write-GRLog "LEAN could not disable $name : $_" | Out-Null }
     }
-    $backup | ConvertTo-Json | Set-Content $script:LeanFile
-    Set-GRProgress $script:LeanServices.Count $script:LeanServices.Count 'Finished'
+    [pscustomobject]@{Changed=$changed;Failed=$failed}
 }
 function Undo-GRLeanServices {
-    if (-not (Test-Path $script:LeanFile)) { Write-GRLog 'LEAN undo: nothing to restore'; return }
-    $backup = Get-Content $script:LeanFile -Raw | ConvertFrom-Json
-    foreach ($p in $backup.PSObject.Properties) {
-        $mode = switch ($p.Value) { 'Auto' { 'Automatic' } 'Manual' { 'Manual' } 'Disabled' { 'Disabled' } default { 'Manual' } }
-        try { Set-Service -Name $p.Name -StartupType $mode -ErrorAction Stop; if ($mode -eq 'Automatic') { Start-Service -Name $p.Name -ErrorAction SilentlyContinue }; Write-GRLog "LEAN restored: $($p.Name) -> $mode" } catch { Write-GRLog "LEAN restore failed: $($p.Name) : $($_.Exception.Message)" }
+    $changed = 0; $pending = @{}
+    if ([IO.File]::Exists($script:LeanFile)) {
+        $backup = [IO.File]::ReadAllText($script:LeanFile) | ConvertFrom-Json -ErrorAction Stop
+        foreach ($p in $backup.PSObject.Properties) {
+            try {
+                if (-not $script:LeanServices.Contains($p.Name)) { throw 'Unexpected service in backup' }
+                if ($p.Value -is [string]) { $mode=$p.Value; $running=$mode -eq 'Auto' }
+                else { $mode=$p.Value.Mode; $running=$p.Value.Running }
+                if ($mode -eq 'Auto') { $mode='Automatic' }
+                if ($mode -notin 'Automatic','Manual','Disabled') { throw 'Unknown startup type' }
+                Set-Service -Name $p.Name -StartupType $mode -ErrorAction Stop
+                if ($running) { Start-Service -Name $p.Name -ErrorAction Stop }
+                $changed++
+            } catch { $pending[$p.Name]=$p.Value; Write-GRLog "LEAN restore failed for $($p.Name): $_" | Out-Null }
+        }
+        if ($pending.Count) { Save-GRBoostData $pending $script:LeanFile }
+        else { Remove-Item -LiteralPath $script:LeanFile -Force -ErrorAction Stop }
     }
-    Remove-Item $script:LeanFile -Force
+    [pscustomobject]@{Changed=$changed;Failed=$pending.Count}
 }
 function Get-GRLeanStatus {
     foreach ($name in $script:LeanServices.Keys) {
@@ -221,31 +289,16 @@ function Get-GRLeanStatus {
 }
 
 # ---- Weekly auto-maintenance: safe cleanup by itself, popup only when drivers need a decision.
-$script:MaintTask = 'GameReady weekly maintenance'
 function Invoke-GRAutoMaintenance {
     Import-Module (Join-Path $PSScriptRoot 'GameReady.Drivers.psm1') -DisableNameChecking
     Write-GRLog 'AUTO maintenance started'
-    Invoke-GRClean -Ids 'UserTemp', 'WinTemp', 'DeliveryOpt', 'WER'
+    Invoke-GRClean -Ids 'UserTemp', 'WinTemp', 'DeliveryOpt'
     $drivers = @(Get-GRWindowsUpdateDrivers | Where-Object Default)
     Write-GRLog ("AUTO maintenance finished; driver updates available: {0}" -f $drivers.Count)
     if ($drivers.Count -gt 0) {
         $list = ($drivers | ForEach-Object { " - $($_.Title)" }) -join "`n"
-        $r = (New-Object -ComObject WScript.Shell).Popup("PC Tuner weekly check: $($drivers.Count) driver update(s) available:`n`n$list`n`nOpen GameReady to install?", 0, 'GameReady', 0x24)
-        if ($r -eq 6) { Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $PSScriptRoot 'GameReady.ps1')`"" }
+        $r = (New-Object -ComObject WScript.Shell).Popup("PC Tuner weekly check: $($drivers.Count) driver update(s) available:`n`n$list`n`nOpen PC Tuner to install?", 0, 'PC Tuner', 0x24)
+        if ($r -eq 6) { Start-Process powershell.exe -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-WindowStyle', 'Hidden', '-File', "`"$(Join-Path $PSScriptRoot 'GameReady.ps1')`"" }
     }
 }
-function Get-GRAutoMaintenance { [bool](Get-ScheduledTask -TaskName $script:MaintTask -ErrorAction SilentlyContinue) }
-function Set-GRAutoMaintenance {
-    param([bool]$On)
-    if (-not $On) { Unregister-ScheduledTask -TaskName $script:MaintTask -Confirm:$false -ErrorAction SilentlyContinue; Write-GRLog 'Weekly auto-maintenance turned off'; return }
-    $mod = Join-Path $PSScriptRoot 'GameReady.Boost.psm1'
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"Import-Module '$mod' -DisableNameChecking; Invoke-GRAutoMaintenance`""
-    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '19:00'
-    $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -RunLevel Highest -LogonType Interactive
-    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 1)
-    Register-ScheduledTask -TaskName $script:MaintTask -Action $action -Trigger $trigger -Principal $principal -Settings $settings `
-        -Description 'PC Tuner: weekly safe cleanup (temp >7 days, Delivery Optimization cache, error reports) and driver check.' -Force | Out-Null
-    Write-GRLog 'Weekly auto-maintenance turned on (Sundays 19:00, or at next logon if missed)'
-}
-
 Export-ModuleMember -Function *-GR*

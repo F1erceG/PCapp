@@ -3,19 +3,20 @@
 
 $script:LogDir = Join-Path $PSScriptRoot 'Logs'
 if (-not (Test-Path $script:LogDir)) { New-Item -ItemType Directory -Path $script:LogDir | Out-Null }
-$script:LogFile = Join-Path $script:LogDir ("GameReady_{0:yyyyMMdd}.log" -f (Get-Date))
+
 # keep 30 days of logs
 Get-ChildItem -LiteralPath $script:LogDir -Filter 'GameReady_*.log' -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-30) } | Remove-Item -Force -ErrorAction SilentlyContinue
 
 function Write-GRLog {
     param([string]$Message)
+    $logFile = Join-Path $script:LogDir ("GameReady_{0:yyyyMMdd}.log" -f (Get-Date))
     $line = '{0:yyyy-MM-dd HH:mm:ss}  {1}' -f (Get-Date), $Message
     # the window and background jobs log at the same time: shared append + retry, and never let logging throw
     for ($try = 0; $try -lt 20; $try++) {
         try {
-            $fs = [IO.File]::Open($script:LogFile, 'Append', 'Write', 'ReadWrite')
-            $bytes = [Text.Encoding]::UTF8.GetBytes($line + "`r`n"); $fs.Write($bytes, 0, $bytes.Length); $fs.Close()
+            $fs = [IO.File]::Open($logFile, 'Append', 'Write', 'Read')
+            try { $bytes = [Text.Encoding]::UTF8.GetBytes($line + "`r`n"); $fs.Write($bytes, 0, $bytes.Length) } finally { $fs.Dispose() }
             break
         } catch { Start-Sleep -Milliseconds 25 }
     }
@@ -78,7 +79,7 @@ function Get-GRCleanTargets {
         [pscustomobject]@{ Id = 'Dumps'; Name = 'Crash dumps'; Default = $false; Kind = 'Folder'
             Paths = @("$env:windir\Minidump", "$env:windir\MEMORY.DMP", "$env:windir\LiveKernelReports", "$local\CrashDumps")
             Note = 'Off by default: blue-screen and driver crash dumps, useful for diagnosing crashes.' }
-        [pscustomobject]@{ Id = 'ComponentStore'; Name = 'Windows component store cleanup (DISM)'; Default = $true; Kind = 'Custom'
+        [pscustomobject]@{ Id = 'ComponentStore'; Name = 'Windows component store cleanup (DISM)'; Default = $false; Kind = 'Custom'
             Paths = @(); Note = 'DISM /StartComponentCleanup (Microsoft-supported). Old versions of updated Windows components are deleted immediately. Takes several minutes. /ResetBase is NOT used, so updates stay uninstallable.' }
         [pscustomobject]@{ Id = 'ShaderCacheOld'; Name = 'Old NVIDIA shader cache (not changed in 30+ days)'; Default = $false; Kind = 'Custom'
             Paths = @("$local\NVIDIA\DXCache"); MinAgeDays = 30
@@ -103,15 +104,16 @@ function Get-GRCleanTargets {
             Paths = @("$d`:\`$Recycle.Bin"); Note = "Permanently deletes what is in the Recycle Bin on $d`:. Not ticked by default - check nothing you want back is in there first." }
     }
     foreach ($lib in Get-GRSteamLibraries) {
-        [pscustomobject]@{ Id = "SteamLeftovers_$($lib.Substring(0,1))"; Name = "Steam unfinished downloads ($lib)"; Default = $false; Kind = 'Folder'
+        [pscustomobject]@{ Id = "SteamLeftovers_$lib"; Name = "Steam unfinished downloads ($lib)"; Default = $false; Kind = 'Folder'
             Paths = @((Join-Path $lib 'steamapps\downloading'), (Join-Path $lib 'steamapps\temp'))
             Note = 'Off by default. Partly downloaded game updates. Close Steam first; Steam downloads again anything it still needs. (No Valve documentation found.)' }
     }
 }
 
 function Get-GRFixedDriveLetters {
-    Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' -and $_.Size -gt 0 } |
-        Sort-Object DriveLetter | ForEach-Object { [string]$_.DriveLetter }
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        if ($d.DriveType -eq 'Fixed' -and $d.IsReady) { $d.Name.Substring(0,1) }
+    }
 }
 
 function Get-GRSteamLibraries {
@@ -135,7 +137,12 @@ function Get-GRDirectorySizeFast {
 }
 
 function Invoke-GRCleanScan {
-    $results = foreach ($t in Get-GRCleanTargets) {
+    param([switch]$SkipComponentStore)
+    $targets = @(Get-GRCleanTargets | Where-Object { -not $SkipComponentStore -or $_.Id -ne 'ComponentStore' })
+    $step = 0
+    $results = foreach ($t in $targets) {
+        Set-GRProgress $step ($targets.Count + 1) "Checking $($t.Name)"
+        $step++
         $bytes = 0L; $detail = ''
         switch -Wildcard ($t.Id) {
             'RecycleBin_*' {
@@ -148,74 +155,96 @@ function Invoke-GRCleanScan {
                 $detail = "$n items"
             }
             'ComponentStore' {
+                if (-not (Test-GRAdmin)) { throw 'Deep Windows check requires administrator access.' }
                 $a = dism.exe /Online /Cleanup-Image /AnalyzeComponentStore /English 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "Windows component analysis failed (DISM $LASTEXITCODE)." }
                 $rec = ($a | Where-Object { $_ -match 'Component Store Cleanup Recommended' }) -replace '.*:\s*', ''
                 $rc = ($a | Where-Object { $_ -match 'Number of Reclaimable Packages' }) -replace '.*:\s*', ''
                 $sz = ($a | Where-Object { $_ -match 'Actual Size of Component Store' }) -replace '.*:\s*', ''
                 $detail = "Store size: $sz; reclaimable packages: $rc; cleanup recommended: $rec"
             }
-            'ShaderCacheOld' {
-                $cut = (Get-Date).AddDays(-$t.MinAgeDays)
-                foreach ($p in $t.Paths) {
-                    Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue |
-                        Where-Object { $_.LastWriteTime -lt $cut } | ForEach-Object { $bytes += $_.Length }
-                }
-            }
             default {
                 foreach ($p in $t.Paths) {
                     if ($t.MinAgeDays) {
-                        $cut = (Get-Date).AddDays(-$t.MinAgeDays)
-                        Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue |
-                            Where-Object { $_.LastWriteTime -lt $cut } | ForEach-Object { $bytes += $_.Length }
+                        $bytes += (Measure-GRContents -Path $p -MinAgeDays $t.MinAgeDays).Freed
                     }
                     elseif (Test-Path -LiteralPath $p -PathType Leaf -ErrorAction SilentlyContinue) { $bytes += (Get-Item -LiteralPath $p -Force).Length }
                     else { $bytes += Get-GRDirectorySizeFast $p }
                 }
             }
         }
-        [pscustomobject]@{ Id = $t.Id; Name = $t.Name; Default = $t.Default; Bytes = $bytes
+        [pscustomobject]@{ Id = $t.Id; Name = $t.Name; Default = ($t.Default -and $bytes -gt 0); Bytes = $bytes
             Size = $(if ($t.Id -eq 'ComponentStore') { 'see details' } else { Format-GRSize $bytes }); Detail = $detail; Note = $t.Note }
     }
+    Set-GRProgress $step ($targets.Count + 1) 'Checking leftovers and duplicate files'
     $results
+}
+
+function Measure-GRContents {
+    param([string[]]$Path, [int]$MinAgeDays = 0, [switch]$Remove)
+    $bytes = 0L; $skipped = 0
+    $cut = if ($MinAgeDays -gt 0) { (Get-Date).AddDays(-$MinAgeDays) } else { [datetime]::MaxValue }
+    foreach ($p in $Path) {
+        if (-not $p -or -not (Test-Path -LiteralPath $p -ErrorAction SilentlyContinue)) { continue }
+        $root = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+        if (-not $root.PSDrive -or $root.FullName -eq $root.PSDrive.Root) { throw 'Refusing a whole drive as a cache folder.' }
+        $todo = [Collections.Generic.Stack[IO.FileSystemInfo]]::new()
+        $dirs = [Collections.Generic.Stack[string]]::new()
+        $todo.Push($root)
+        while ($todo.Count) {
+            $entry = $todo.Pop()
+            try {
+                if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { $skipped++; continue }
+                if ($entry -is [IO.DirectoryInfo]) {
+                    foreach ($child in $entry.GetFileSystemInfos()) { $todo.Push($child) }
+                    if ($Remove -and $entry.FullName -ne $root.FullName -and $entry.LastWriteTime -lt $cut) { $dirs.Push($entry.FullName) }
+                } elseif ($entry.LastWriteTime -lt $cut) {
+                    $len = $entry.Length
+                    if ($Remove) { [IO.File]::Delete($entry.FullName) }
+                    $bytes += $len
+                }
+            } catch { $skipped++ }
+        }
+        foreach ($d in $dirs) {
+            try { [IO.Directory]::Delete($d, $false) } catch { } # leave nonempty folders alone
+        }
+    }
+    [pscustomobject]@{ Freed=$bytes; Skipped=$skipped }
 }
 
 function Remove-GRFolderContents {
     param([string[]]$Path, [int]$MinAgeDays = 0)
-    $freed = 0L; $skipped = 0
-    $cut = if ($MinAgeDays -gt 0) { (Get-Date).AddDays(-$MinAgeDays) } else { [datetime]::MaxValue }
-    foreach ($p in $Path) {
-        if (-not (Test-Path -LiteralPath $p -ErrorAction SilentlyContinue)) { continue }
-        $item = Get-Item -LiteralPath $p -Force
-        if (-not $item.PSIsContainer) {
-            try { $len = $item.Length; Remove-Item -LiteralPath $p -Force -ErrorAction Stop; $freed += $len } catch { $skipped++ }
-            continue
-        }
-        foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut }) {
-            try { $len = $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len } catch { $skipped++ }
-        }
-        # remove now-empty subfolders, deepest first
-        Get-ChildItem -LiteralPath $p -Recurse -Force -Directory -ErrorAction SilentlyContinue |
-            Sort-Object { $_.FullName.Length } -Descending |
-            ForEach-Object { if (-not (Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue)) {
-                Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue } }
-    }
-    [pscustomobject]@{ Freed = $freed; Skipped = $skipped }
+    Measure-GRContents -Path $Path -MinAgeDays $MinAgeDays -Remove
 }
 
 function Invoke-GRClean {
     param([string[]]$Ids)
+    if ($Ids -contains 'ShaderCache') { $Ids = @($Ids | Where-Object { $_ -ne 'ShaderCacheOld' }) }
     $targets = @(Get-GRCleanTargets | Where-Object { $Ids -contains $_.Id })
     $i = 0
     foreach ($t in $targets) {
         Set-GRProgress $i $targets.Count "Cleaning: $($t.Name)"; $i++
+        $r = $null
         Write-GRLog "CLEAN start: $($t.Name)"
         try {
             switch -Wildcard ($t.Id) {
                 'WUDownload' {
-                    $svcs = 'wuauserv', 'bits'
-                    foreach ($s in $svcs) { Stop-Service -Name $s -Force -ErrorAction SilentlyContinue }
-                    $r = Remove-GRFolderContents -Path $t.Paths
-                    foreach ($s in $svcs) { Start-Service -Name $s -ErrorAction SilentlyContinue }
+                    $stopped = @()
+                    try {
+                        foreach ($name in 'wuauserv','bits') {
+                            $svc = Get-Service -Name $name -ErrorAction Stop
+                            if ($svc.Status -eq 'Running') {
+                                Stop-Service -Name $name -ErrorAction Stop
+                                $stopped += $name
+                            }
+                        }
+                        $r = Remove-GRFolderContents -Path $t.Paths
+                    } finally {
+                        $errors = foreach ($name in $stopped) {
+                            try { Start-Service -Name $name -ErrorAction Stop } catch { $_.Exception.Message }
+                        }
+                        if ($errors) { throw ($errors -join ' ') }
+                    }
                     Write-GRLog ("CLEAN done: {0}: freed {1}, skipped {2} files" -f $t.Name, (Format-GRSize $r.Freed), $r.Skipped)
                 }
                 'DeliveryOpt' {
@@ -224,21 +253,13 @@ function Invoke-GRClean {
                     $after = 0L; foreach ($p in $t.Paths) { $after += Get-GRDirectorySizeFast $p }
                     Write-GRLog ("CLEAN done: {0}: freed {1}" -f $t.Name, (Format-GRSize ($before - $after)))
                 }
-                'ShaderCacheOld' {
-                    $cut = (Get-Date).AddDays(-$t.MinAgeDays); $freed = 0L; $skipped = 0
-                    foreach ($p in $t.Paths) {
-                        foreach ($f in Get-ChildItem -LiteralPath $p -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -lt $cut }) {
-                            try { $len = $f.Length; Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $freed += $len } catch { $skipped++ }
-                        }
-                    }
-                    Write-GRLog ("CLEAN done: {0}: freed {1}, skipped {2} files" -f $t.Name, (Format-GRSize $freed), $skipped)
-                }
                 'RecycleBin_*' {
                     Clear-RecycleBin -DriveLetter $t.Drive -Force -ErrorAction Stop
                     Write-GRLog "CLEAN done: $($t.Name)"
                 }
                 'ComponentStore' {
                     $out = dism.exe /Online /Cleanup-Image /StartComponentCleanup /English 2>&1
+                    if ($LASTEXITCODE -notin 0,3010) { throw "Windows cleanup failed (DISM $LASTEXITCODE)." }
                     Write-GRLog ("CLEAN done: {0}: DISM exit code {1}; {2}" -f $t.Name, $LASTEXITCODE, (($out | Select-Object -Last 2) -join ' '))
                 }
                 default {
@@ -246,8 +267,10 @@ function Invoke-GRClean {
                     Write-GRLog ("CLEAN done: {0}: freed {1}, skipped {2} files (in use)" -f $t.Name, (Format-GRSize $r.Freed), $r.Skipped)
                 }
             }
+            if ($r -and $r.Skipped) { [pscustomobject]@{ GRFailed=$t.Name } }
         } catch {
             Write-GRLog "CLEAN error: $($t.Name): $($_.Exception.Message)"
+            [pscustomobject]@{ GRFailed=$t.Name }
         }
     }
 }

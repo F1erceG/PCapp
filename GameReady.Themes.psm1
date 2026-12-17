@@ -196,6 +196,13 @@ function Set-GRExplorerGlass([switch]$Restore) {
         # AccentBlurBehind "acrylicblur" and uses an empty region for the full window.
         $values = @{ Disabled = 0; theme = $script:ExplorerStyle
             backgroundTranslucentEffect = 'acrylicblur'; backgroundTranslucentEffectRegion = '' }
+    } else {
+        $now = Get-GRExplorerGlass
+        if ($now.Disabled -or $now.theme -ne $script:ExplorerStyle -or
+            $now.backgroundTranslucentEffect -ne 'acrylicblur' -or $now.backgroundTranslucentEffectRegion) {
+            Write-GRLog 'Explorer Styler was changed separately. Kept the current configuration.' | Out-Null
+            return
+        }
     }
     if (-not (Test-Path -LiteralPath $settings)) { New-Item -Path $settings | Out-Null }
     foreach ($name in 'theme', 'backgroundTranslucentEffect', 'backgroundTranslucentEffectRegion', 'Disabled') {
@@ -269,6 +276,11 @@ function Set-GRWindhawkMods {
         }
         # All themes share the same glass. Leave matching mods and their extra custom settings untouched.
         $existing = Get-ItemProperty (Join-Path $k Settings) -ErrorAction SilentlyContinue
+        if ($id -eq 'taskbar-dock-animation' -and -not (Get-ItemProperty $k).Disabled -and
+            $existing.MaxScale -eq 115 -and $existing.DisableVerticalBounce -eq 1 -and $existing.DisableBounce -eq 1) {
+            "${id}: on"
+            continue
+        }
         if (-not (Get-ItemProperty $k).Disabled -and $script:WhMods[$id] -and $existing.theme -eq $script:WhMods[$id] -and
             ($id -ne 'windows-11-taskbar-styler' -or ($existing.'controlStyles[0].styles[0]' -like '*WindhawkBlur*' -and
             $existing.'controlStyles[1].styles[0]' -like '*WindhawkBlur*'))) {
@@ -330,7 +342,7 @@ function Set-GRExplorerLook([string]$Name = (Get-GRCurrentTheme), [switch]$Resto
     $files = if ($Restore) { Restore-GRFileIcons } else { Set-GRFileIcons -Name $Name }
     Set-GRProgress 2 3 'Explorer order'
     $views = Set-GRExplorerOrder -Restore:$Restore
-    Update-GRShellIcons
+    if ($folders -or $views) { Update-GRShellIcons }
     Set-GRProgress 3 3 'Finished'
     $msg = "Folders updated $folders   |   File types $files   |   Explorer views $views"
     Write-GRLog "EXPLORER restore=$Restore $msg" | Out-Null
@@ -338,18 +350,46 @@ function Set-GRExplorerLook([string]$Name = (Get-GRCurrentTheme), [switch]$Resto
 }
 
 # ---------------------------------------------------------------- Windows Terminal colors
-function Set-GRTerminalScheme($Scheme) {
-    if (-not (Test-Path $script:TerminalSettings)) { return 'Windows Terminal settings not found' }
+function Set-GRTerminalScheme($Scheme, [switch]$Restore) {
+    if (-not [IO.File]::Exists($script:TerminalSettings)) { return 'Windows Terminal settings not found' }
     $raw = [IO.File]::ReadAllText($script:TerminalSettings)
-    try { $j = $raw | ConvertFrom-Json } catch { return 'Terminal settings have comments - skipped (unchanged)' }
-    $schemes = @($j.schemes | Where-Object { $_.name -notlike 'GR *' })
-    foreach ($k in $script:Themes.Keys) { $schemes += [pscustomobject]$script:Themes[$k].Term }
-    $j.schemes = $schemes
-    if (-not $j.profiles.defaults) { $j.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue ([pscustomobject]@{}) -Force }
-    $d = $j.profiles.defaults
-    if ($Scheme) { $d | Add-Member -NotePropertyName colorScheme -NotePropertyValue $Scheme -Force }
-    elseif ($d.PSObject.Properties['colorScheme']) { $d.PSObject.Properties.Remove('colorScheme') }
-    [IO.File]::WriteAllText($script:TerminalSettings, ($j | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+    try { $j = $raw | ConvertFrom-Json -ErrorAction Stop } catch { return 'Terminal settings contain comments or invalid JSON, skipped' }
+    if ($j.profiles -isnot [pscustomobject]) { return 'Terminal profiles unavailable, skipped' }
+    $names = @($script:Themes.Values | ForEach-Object { $_.Term.name })
+    $schemes = @($j.schemes | Where-Object { $_ -and $_.name -notin $names })
+    $defaults = $j.profiles.defaults
+    if ($Restore) {
+        # Merge only our colors. Do not overwrite profiles or preferences edited since the first backup.
+        $backup = Join-Path $script:ThemeDir 'backup_terminal_settings.json'
+        if (-not [IO.File]::Exists($backup)) { return 'no Terminal backup' }
+        try { $prior = [IO.File]::ReadAllText($backup) | ConvertFrom-Json -ErrorAction Stop } catch { return 'Terminal backup could not be read, skipped' }
+        if ($prior.profiles -isnot [pscustomobject]) { return 'Terminal backup unavailable, skipped' }
+        if ($defaults.colorScheme -in $names) {
+            if ($prior.profiles.defaults.PSObject.Properties['colorScheme']) { $defaults.colorScheme = $prior.profiles.defaults.colorScheme }
+            else { $defaults.PSObject.Properties.Remove('colorScheme') }
+        }
+        if ($j.PSObject.Properties['schemes']) {
+            $schemes += @($prior.schemes | Where-Object { $_ -and $_.name -in $names })
+            if (-not $schemes.Count -and -not $prior.PSObject.Properties['schemes']) { $j.PSObject.Properties.Remove('schemes') }
+            else { $j.schemes = $schemes }
+        }
+    } else {
+        foreach ($k in $script:Themes.Keys) { $schemes += [pscustomobject]$script:Themes[$k].Term }
+        $j | Add-Member -NotePropertyName schemes -NotePropertyValue $schemes -Force
+        if (-not $defaults) {
+            $defaults = [pscustomobject]@{}
+            $j.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue $defaults -Force
+        }
+        $defaults | Add-Member -NotePropertyName colorScheme -NotePropertyValue $Scheme -Force
+    }
+    $updated = $j | ConvertTo-Json -Depth 50
+    if ($raw -cne $updated) {
+        $temp = "$script:TerminalSettings.$([guid]::NewGuid().ToString('N')).tmp"
+        try {
+            [IO.File]::WriteAllText($temp, $updated, [Text.UTF8Encoding]::new($false))
+            [IO.File]::Replace($temp, $script:TerminalSettings, [NullString]::Value)
+        } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
+    }
     'ok'
 }
 
@@ -393,9 +433,10 @@ function Set-GRLiveReadout([bool]$On) {
 function Save-GRThemeBackup {
     if (Test-Path $script:BackupFile) { return }
     $g = { param($k, $v) (Get-ItemProperty $k -ErrorAction SilentlyContinue).$v }
+    $palette = & $g 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent' AccentPalette
     $b = [ordered]@{
         Screens = @(Get-GRScreens | ForEach-Object { @{ Id = $_.Id; Wallpaper = $_.Wallpaper } })
-        AccentPalette = [Convert]::ToBase64String([byte[]](& $g 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent' AccentPalette))
+        AccentPalette = if ($palette) { [Convert]::ToBase64String([byte[]]$palette) } else { $null }
         AccentColorMenu = & $g 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent' AccentColorMenu
         StartColorMenu = & $g 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent' StartColorMenu
         AccentColor = & $g 'HKCU:\Software\Microsoft\Windows\DWM' AccentColor
@@ -416,10 +457,10 @@ function Save-GRThemeBackup {
 
 function Set-GRTheme {
     param([string]$Name)
-    Save-GRThemeBackup
     $steps = 9; $i = 0
     if ($Name -eq 'Windows default') { return Restore-GRTheme }
     $T = $script:Themes[$Name]; if (-not $T) { throw "Unknown theme: $Name" }
+    Save-GRThemeBackup
     $td = Join-Path $script:ThemeDir $Name
     $sw = [Diagnostics.Stopwatch]::StartNew(); $times = New-Object System.Collections.Generic.List[string]; $st = @{ Last = 'start' }
     $prog = { param($Step, $Total, $Text)   # progress for the window, plus how long the previous step took (for the log)
@@ -451,6 +492,7 @@ function Restore-GRTheme {
     $put = { param($k, $n, $v, $t) if ($null -eq $v -or "$v" -eq '') { Remove-ItemProperty $k $n -ErrorAction SilentlyContinue } else { if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }; Set-ItemProperty $k $n $v -Type $t } }
     $ak = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent'
     if ($b.AccentPalette) { Set-ItemProperty $ak AccentPalette ([Convert]::FromBase64String($b.AccentPalette)) -Type Binary }
+    elseif ($b.PSObject.Properties['AccentPalette']) { Remove-ItemProperty $ak AccentPalette -ErrorAction SilentlyContinue }
     & $put $ak AccentColorMenu $b.AccentColorMenu DWord; & $put $ak StartColorMenu $b.StartColorMenu DWord
     & $put 'HKCU:\Software\Microsoft\Windows\DWM' AccentColor $b.AccentColor DWord
     & $put 'HKCU:\Software\Microsoft\Windows\DWM' ColorizationColor $b.ColorizationColor DWord
@@ -468,8 +510,7 @@ function Restore-GRTheme {
     else { Remove-Item $script:RecycleKey -Recurse -Force -ErrorAction SilentlyContinue }
     Set-GRProgress 3 5 'Folder colors'
     Set-GRExplorerLook -Restore | Out-Null
-    $tb = Join-Path $script:ThemeDir 'backup_terminal_settings.json'
-    if (Test-Path $tb) { Copy-Item $tb $script:TerminalSettings -Force }
+    Set-GRTerminalScheme -Restore | Out-Null
     Remove-Item $script:CurrentFile -ErrorAction SilentlyContinue
     try { Set-GRShortcut } catch { Write-GRLog "SHORTCUT $($_.Exception.Message)" | Out-Null }
     Set-GRLiveReadout $false | Out-Null

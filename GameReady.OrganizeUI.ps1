@@ -5,6 +5,7 @@ $ui.OrgDeskBtn.Content = 'Desktop'
 $ui.OrgDlBtn.Content = 'Downloads'
 $ui.OrgColorBtn.Content = 'Folder colors'
 $ui.OrgUndoBtn.Content = 'Undo last'
+$script:orgActions = 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn', 'OrgUndoBtn'
 foreach ($key in 'OrgDeskBtn','OrgDlBtn','OrgColorBtn','OrgAllBtn') {
     $ui[$key].ToolTip = 'Preview only. Review the list before choosing Organize.'
 }
@@ -16,12 +17,10 @@ function Update-GROrgTotal {
     $ui.OrgGoBtn.Content = "Organize ($($sel.Count))"
     $ui.OrgGoBtn.Visibility = $(if ($sel.Count -gt 0 -and $ui.OrgAllBtn.IsEnabled) { 'Visible' } else { 'Collapsed' })
 }
-$ui.OrgGrid.Add_PreviewMouseLeftButtonUp({ $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [action] { Update-GROrgTotal }) | Out-Null })
-
 function Start-GROrgPreview([string]$Which) {
-    foreach ($b in 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn') { $ui[$b].IsEnabled = $false }
+    foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $false }
     $ui.OrgGoBtn.Visibility = 'Collapsed'
-    Start-GRWork -Label "planning: $Which" -Script {
+    Start-GRWork -Label "planning: $Which" -Modules 'Organize' -Unlock $script:orgActions -Script {
         param($which)
         Get-GROrganizePlan $which
     } -Arguments @($Which) -OnDone {
@@ -35,8 +34,9 @@ function Start-GROrgPreview([string]$Which) {
             $row.Note = $r.Why
             $orgRows.Add($row)
         }
-        foreach ($b in 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn') { $ui[$b].IsEnabled = $true }
+        foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $true }
         Update-GROrgTotal
+        if (-not $orgRows.Count) { $ui.OrgTotal.Text = 'No changes needed' }
     }
 }
 $ui.OrgDeskBtn.Add_Click({ Start-GROrgPreview 'Desktop' })
@@ -48,26 +48,30 @@ $ui.OrgGoBtn.Add_Click({
     $sel = @($orgRows | Where-Object Selected)
     if (-not $sel) { [GRMsg]::Show('Nothing is ticked.') | Out-Null; return }
     if (-not (Confirm-GR "Organize $($sel.Count) item(s)?`n`n$($ui.OrgTotal.Text)`n`nNew category folders use matching icons. Identical files stay in place. Undo last reverses this run.")) { return }
-    foreach ($b in 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn', 'OrgUndoBtn') { $ui[$b].IsEnabled = $false }
+    foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $false }
     $ui.OrgGoBtn.Visibility = 'Collapsed'
     $rows = @($sel | ForEach-Object {
         [pscustomobject]@{ Action = $_.Id; Source = $_.Name; Category = $_.Info
             Dest = $(if ($_.Id -eq 'Move') { $_.Url } else { '' }) }
     })
-    Start-GRWork -Label 'organizing' -Script { param($rows) Invoke-GROrganize -Rows $rows } -Arguments (, $rows) -OnDone {
+    Start-GRWork -Label 'organizing' -Modules 'Organize' -Unlock $script:orgActions -Script { param($rows) Invoke-GROrganize -Rows $rows } -Arguments (, $rows) -OnDone {
         param($res)
         $orgRows.Clear(); Update-GROrgTotal
-        foreach ($b in 'OrgDeskBtn', 'OrgDlBtn', 'OrgColorBtn', 'OrgAllBtn', 'OrgUndoBtn') { $ui[$b].IsEnabled = $true }
-        [GRMsg]::Show("Done: $($res | Select-Object -Last 1) change(s). If a folder still shows the old icon, Explorer is caching it - it updates after the next sign-in.") | Out-Null
+        foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $true }
+        $count = [int]($res | Select-Object -Last 1)
+        if ($count) { [GRMsg]::Show("Applied $count changes. Undo last can reverse this run.") | Out-Null }
+        else { [GRMsg]::Show('No changes were made. Preview again to see what is still available.') | Out-Null }
     }
 })
 
 $ui.OrgUndoBtn.Add_Click({
     if (-not (Confirm-GR 'Undo the last organize run (moves items back, removes the folder icons it added)?')) { return }
-    $ui.OrgUndoBtn.IsEnabled = $false
-    Start-GRWork -Label 'undoing last organize' -Script { Undo-GROrganize } -OnDone {
+    foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $false }
+    $ui.OrgGoBtn.Visibility = 'Collapsed'
+    Start-GRWork -Label 'undoing last organize' -Modules 'Organize' -Unlock $script:orgActions -Script { Undo-GROrganize } -OnDone {
         param($res)
-        $ui.OrgUndoBtn.IsEnabled = $true
-        [GRMsg]::Show("Undo finished: $($res | Select-Object -Last 1) change(s) reversed.") | Out-Null
+        foreach ($b in $script:orgActions) { $ui[$b].IsEnabled = $true }
+        $orgRows.Clear(); Update-GROrgTotal
+        [GRMsg]::Show("Reversed $($res | Select-Object -Last 1) changes. Files already at their original paths were left alone.") | Out-Null
     }
 })

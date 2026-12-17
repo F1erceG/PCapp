@@ -1,5 +1,17 @@
 # Release history
 
+## v1.0.1 (2026-12-17)
+
+PC Tuner 1.0.0 checks for this update on launch. For a fresh installation, extract **PC-Tuner-portable.zip** and run **Install PC Tuner.cmd**.
+
+- **Scan all drives** now runs without the lengthy Windows component analysis. Select **Deep Windows check** to include it.
+- Cleanup respects each optional category. Protected files stay out of duplicate results, and uncertain game folders open for review.
+- Keyboard and mouse selections update the action buttons consistently. Failed jobs show an error and release their controls for retry.
+- Background tasks load only the modules they use. The Log tab refreshes when visible.
+- Fixed the seven-day system event filter, saved tuning detection, Boost recovery and task status reporting.
+- Driver checks distinguish failed searches from empty results. Failed downloads no longer proceed to installation.
+- Organization skips unchanged icons and folder views. Undo preserves later user changes. All nine themes keep shared transparency.
+
 ## v1.0.0 (2026-12-17)
 
 Extract **PC-Tuner-portable.zip** and run **Install PC Tuner.cmd**. Replace older builds once to enable automatic updates on each PC.

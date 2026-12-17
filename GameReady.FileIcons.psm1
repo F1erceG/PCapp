@@ -119,6 +119,11 @@ function Invoke-FileIconUpdate([string]$Name, [switch]$Restore) {
                         if ($owned) { $changes[$ext] = $saved[$ext] } else { $saved.Remove($ext) }
                         continue
                     }
+                    if (-not $owned -and $saved.ContainsKey($ext) -and
+                        ($saved[$ext].Kind -ne $current.Kind -or $saved[$ext].Value -cne $current.Value)) {
+                        # The user or another app deliberately changed this extension after our first apply.
+                        continue
+                    }
                     $file = Join-Path $dir "$ext.ico"
                     # Publish a complete .ico in one move. Never write through an existing link.
                     $temp = "$file.$([guid]::NewGuid().ToString('N')).tmp"
@@ -126,6 +131,10 @@ function Invoke-FileIconUpdate([string]$Name, [switch]$Restore) {
                         New-GRFileIcon -Name $Name -Extension $ext -Category $group.Key -Path $temp
                         if ([IO.File]::Exists($file)) {
                             if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReparsePoint) { throw 'Invalid icon path.' }
+                            if ($current.Value -eq ('"{0}",0' -f $file) -and
+                                [Linq.Enumerable]::SequenceEqual([IO.File]::ReadAllBytes($temp), [IO.File]::ReadAllBytes($file))) {
+                                continue
+                            }
                             [IO.File]::Replace($temp, $file, [NullString]::Value)
                         } else { [IO.File]::Move($temp, $file) }
                     } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }

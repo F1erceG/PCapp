@@ -2,17 +2,27 @@
 # Game Boost / services / automation in the top row, Windows gaming settings and biggest folders in expanders.
 Import-Module (Join-Path $here 'GameReady.Boost.psm1') -DisableNameChecking
 $script:mainDefaults = @{}
-$verbs = @{ clean = 'clean'; path = 'delete'; olderthan = 'delete old files'; uninstall = 'run uninstaller'; appx = 'remove app'; settings = 'open Settings' }
+$verbs = @{ clean = 'clean'; path = 'clear cache or recycle file'; olderthan = 'delete old files'; uninstall = 'run uninstaller'; appx = 'remove app'; settings = 'open Settings' }
 
+$script:cleanActions = 'ScanAllBtn','FindDuplicatesBtn','MainGrid','RecBtn','NoneBtn','OpenBtn','DeepScanChk'
+function Set-GRCleanEnabled([bool]$Enabled) {
+    foreach ($key in $script:cleanActions) { $ui[$key].IsEnabled = $Enabled }
+    if ($Enabled) { Update-GRMainTotal } else { $ui.MainGoBtn.Visibility = 'Collapsed' }
+}
+function Get-GRCleanSelection {
+    $rows = @($mainRows | Where-Object Selected)
+    if ($rows.Url -contains 'ShaderCache') { $rows | Where-Object Url -ne 'ShaderCacheOld' } else { $rows }
+}
 function Get-GRRowKey($row) { "$($row.Id)|$($row.Url)|$($row.Name)" }
 $verbs.duplicate = 'recycle duplicate'
+$verbs.review = 'review in Explorer'
 $ui.FindDuplicatesBtn.Add_Click({
     if (-not $ui.ScanAllBtn.IsEnabled) { return }
     $ui.Tabs.SelectedIndex = 0
-    $ui.FindDuplicatesBtn.IsEnabled = $false; $ui.ScanAllBtn.IsEnabled = $false
+    Set-GRCleanEnabled $false
     $ui.MainGoBtn.Visibility = 'Collapsed'; $ui.MainTotal.Text = 'Comparing file contents...'
     $mainRows.Clear(); $script:mainDefaults = @{}
-    Start-GRWork -Label 'comparing files in your libraries' -Script {
+    Start-GRWork -Modules 'Waste','Organize' -Unlock $script:cleanActions -OnError { Update-GRMainTotal } -Label 'comparing files in your libraries' -Script {
         $libraries = Get-GRLibraryFolders
         Find-GRDuplicateFiles -Roots @($libraries.Keys) -MinSize 1 | ForEach-Object {
             $group = $_
@@ -31,8 +41,7 @@ $ui.FindDuplicatesBtn.Add_Click({
             $row.Bytes = $entry.Bytes; $row.Size = Format-GRSize $row.Bytes
             $mainRows.Add($row)
         }
-        $ui.FindDuplicatesBtn.IsEnabled = $true; $ui.ScanAllBtn.IsEnabled = $true
-        Update-GRMainTotal
+        Set-GRCleanEnabled $true
         $ui.MainTotal.Text = "$($mainRows.Count) duplicates, none selected"
         $ui.OptInfo.Text = 'The Why column shows the matching original. Select only copies you no longer need. PC Tuner checks SHA-256 again before recycling them.'
         Write-GRLog "DUPLICATE review: $($mainRows.Count) files" | Out-Null
@@ -40,38 +49,35 @@ $ui.FindDuplicatesBtn.Add_Click({
 })
 
 function Update-GRMainTotal {
-    $sel = @($mainRows | Where-Object Selected)
-    $sum = [long](($sel | Measure-Object Bytes -Sum).Sum)
+    $sel = @(Get-GRCleanSelection)
+    $sum = [long](($sel | Where-Object { $_.Id -notin 'review','settings' } | Measure-Object Bytes -Sum).Sum)
+    $reviewOnly = $sel.Count -gt 0 -and -not @($sel | Where-Object { $_.Id -notin 'review','settings' }).Count
     $dism = if ($sel | Where-Object { $_.Id -eq 'clean' -and ($_.Url -split ',') -contains 'ComponentStore' }) { ' + DISM cleanup' } else { '' }
     $ui.MainTotal.Text = $(if ($mainRows.Count -eq 0) { '' } elseif ($sel.Count) { '{0} ticked, about {1}{2}' -f $sel.Count, (Format-GRSize $sum), $dism } else { 'Nothing ticked' })
     $ui.MainGoBtn.Content = 'Clean {0} item(s)  -  {1}' -f $sel.Count, (Format-GRSize $sum)
+    if ($reviewOnly) {
+        $ui.MainTotal.Text = 'Review only'
+        $ui.MainGoBtn.Content = "Open $($sel.Count) for review"
+    } elseif ($sel.Count -and -not @($sel | Where-Object Id -ne 'duplicate').Count) {
+        $ui.MainGoBtn.Content = "Recycle $($sel.Count) copies"
+    }
     $ui.MainGoBtn.Visibility = $(if ($sel.Count -gt 0 -and $ui.ScanAllBtn.IsEnabled) { 'Visible' } else { 'Collapsed' })
 }
-$ui.MainGrid.Add_PreviewMouseLeftButtonUp({ $window.Dispatcher.BeginInvoke([System.Windows.Threading.DispatcherPriority]::Background, [action] { Update-GRMainTotal }) | Out-Null })
 
 $ui.ScanAllBtn.Add_Click({
     $ui.OptInfo.Text = 'Review the selected items before cleaning. Keep any files, apps and game data you still use.'
-    $ui.ScanAllBtn.IsEnabled = $false; $ui.MainGoBtn.Visibility = 'Collapsed'
-    $ui.MainTotal.Text = 'Scanning all drives... the Windows component store check can take about 5 minutes.'
-    Write-GRLog 'Scan everything started' | Out-Null
-    Start-GRWork -Label 'scanning all drives for junk and waste (component store check can take ~5 minutes)' -Script {
-        @{ Clean = @(Invoke-GRCleanScan); Waste = @(Get-GRWasteList) }
-    } -OnDone {
+    Set-GRCleanEnabled $false
+    $deep = [bool]$ui.DeepScanChk.IsChecked
+    $ui.MainTotal.Text = if ($deep) { 'Deep scan may take several minutes.' } else { 'Scanning all drives...' }
+    Write-GRLog "Scan started. Include Windows component store: $deep" | Out-Null
+    Start-GRWork -Modules 'Waste','Organize' -Unlock $script:cleanActions -OnError { Update-GRMainTotal } -Label 'scanning all drives' -Script {
+        param($deep)
+        @{ Clean = @(Invoke-GRCleanScan -SkipComponentStore:(-not $deep)); Waste = @(Get-GRWasteList) }
+    } -Arguments @($deep) -OnDone {
         param($res)
         $r = $res[0]
         $mainRows.Clear(); $script:mainDefaults = @{}
-        # One tick for all junk and cache. Only the ones that cost you something stay separate: ALL shader caches
-        # (games stutter while they rebuild), Recycle Bins and Steam's unfinished downloads.
-        $junk = @($r.Clean | Where-Object { $_.Id -notmatch '^(ShaderCache|RecycleBin_|SteamLeftovers_)' })
-        if ($junk) {
-            $row = New-Object GRRow
-            $row.Selected = $true; $row.Id = 'clean'; $row.Url = ($junk.Id -join ','); $row.Info = 'Junk / cache - one tick'
-            $row.Name = 'All junk & cache: ' + (($junk | ForEach-Object { $_.Name -replace ' \(.*\)$', '' }) -join ', ')
-            $row.Bytes = [long](($junk | Measure-Object Bytes -Sum).Sum); $row.Size = Format-GRSize $row.Bytes
-            $row.Note = (($junk | ForEach-Object { "$($_.Name): $($_.Size)" + $(if ($_.Detail) { " ($($_.Detail))" }) }) -join '; ')
-            $script:mainDefaults[(Get-GRRowKey $row)] = $true; $mainRows.Add($row)
-        }
-        foreach ($c in @($r.Clean | Where-Object { $_.Id -match '^(ShaderCache|RecycleBin_|SteamLeftovers_)' })) {
+        foreach ($c in $r.Clean) {
             $row = New-Object GRRow
             $row.Selected = [bool]$c.Default; $row.Id = 'clean'; $row.Url = $c.Id; $row.Name = $c.Name
             $row.Info = 'Junk / cache'; $row.Bytes = $c.Bytes; $row.Size = $c.Size
@@ -84,8 +90,7 @@ $ui.ScanAllBtn.Add_Click({
             $row.Info = $w.Category; $row.Bytes = $w.Bytes; $row.Size = Format-GRSize $w.Bytes; $row.Note = $w.Why
             $script:mainDefaults[(Get-GRRowKey $row)] = $row.Selected; $mainRows.Add($row)
         }
-        $ui.ScanAllBtn.IsEnabled = $true
-        Update-GRMainTotal
+        Set-GRCleanEnabled $true
         Write-GRLog ("Scan everything finished: {0} items" -f $mainRows.Count) | Out-Null
     }
 })
@@ -99,21 +104,24 @@ $ui.OpenBtn.Add_Click({
 })
 
 $ui.MainGoBtn.Add_Click({
-    $sel = @($mainRows | Where-Object Selected)
+    $sel = @(Get-GRCleanSelection)
     if (-not $sel) { [GRMsg]::Show('Nothing is ticked.') | Out-Null; return }
-    $sum = ($sel | Measure-Object Bytes -Sum).Sum
+    $script:reviewOnly = -not @($sel | Where-Object { $_.Id -notin 'review','settings' }).Count
+    $sum = ($sel | Where-Object { $_.Id -notin 'review','settings' } | Measure-Object Bytes -Sum).Sum
     $preview = ($sel | Select-Object -First 25 | ForEach-Object { " - [$($verbs[$_.Id])] $($_.Name) ($($_.Size))" }) -join "`n"
     if ($sel.Count -gt 25) { $preview += "`n ...and $($sel.Count - 25) more" }
-    $warning = if (@($sel | Where-Object Id -ne 'duplicate').Count) { 'Cleanup can permanently delete files. Uninstallers may open their own windows.' }
+    $warning = if ($script:reviewOnly) { 'Open these locations for review? No files will be removed.' }
+               elseif (@($sel | Where-Object Id -ne 'duplicate').Count) { 'Cleanup can permanently delete files. Uninstallers may open their own windows.' }
                else { 'Only the checked copies will be sent to the Recycle Bin. Their matching originals stay in place.' }
     if (-not (Confirm-GR "Do these $($sel.Count) item(s), about $(Format-GRSize ([long]$sum))?`n`n$preview`n`n$warning")) { return }
-    if (-not (New-GRRestorePoint 'before cleanup')) { return }
-    $ui.ScanAllBtn.IsEnabled = $false; $ui.MainGoBtn.Visibility = 'Collapsed'
+    if (-not $script:reviewOnly -and -not (New-GRRestorePoint 'before cleanup')) { return }
+    Set-GRCleanEnabled $false
     $ids = @($sel | Where-Object Id -eq 'clean' | ForEach-Object { $_.Url -split ',' })
     $items = @($sel | Where-Object Id -ne 'clean' | ForEach-Object { [pscustomobject]@{ Path = $_.Name; Kind = $_.Id; Command = $_.Url } })
     $script:freeBefore = @{}; foreach ($v in Get-GRFixedDrives) { $script:freeBefore[[string]$v.DriveLetter] = $v.SizeRemaining }
     Write-GRLog ("Clean started: {0} junk item(s), {1} waste item(s)" -f $ids.Count, $items.Count) | Out-Null
-    Start-GRWork -Label 'cleaning ticked items' -Script {
+    $script:cleaningRows = @($mainRows | Where-Object Selected)
+    Start-GRWork -Modules 'Waste','Organize' -Unlock $script:cleanActions -OnError { Update-GRMainTotal } -Label 'cleaning ticked items' -Script {
         param($ids, $items)
         if ($ids) { Invoke-GRClean -Ids $ids }
         if ($items) { Invoke-GRWasteActions -Items $items }
@@ -124,22 +132,27 @@ $ui.MainGoBtn.Add_Click({
             '{0}: +{1}' -f $v.DriveLetter, (Format-GRSize ([math]::Max([long]0, $d)))
         }
         $failed = @($res | Where-Object { $_ -and $_.PSObject.Properties['GRFailed'] } | ForEach-Object GRFailed)
-        foreach ($r in @($mainRows | Where-Object Selected)) {
+        if ($failed.Count) { Set-GRWorkFailed 'Some items could not be cleaned' }
+        $shaderFailed = @($script:cleaningRows | Where-Object { $_.Url -eq 'ShaderCache' -and $_.Name -in $failed }).Count
+        foreach ($r in $script:cleaningRows) {
+            if ($shaderFailed -and $r.Url -eq 'ShaderCacheOld') { continue }
             if ($r.Name -in $failed) { continue }   # not done (e.g. Steam uninstall cancelled) - stays in the list
-            if ($r.Id -ne 'path' -or -not (Test-Path -LiteralPath $r.Name)) { [void]$mainRows.Remove($r) }
+            if ($r.Id -in 'settings','review') { $r.Selected = $false; continue }
+            [void]$mainRows.Remove($r)
         }
-        $ui.ScanAllBtn.IsEnabled = $true
-        Update-GRMainTotal
+        $ui.MainGrid.Items.Refresh()
+        Set-GRCleanEnabled $true
+        if ($script:reviewOnly) { return }
         Write-GRLog ("Clean finished. Free space gained: {0}" -f ($gained -join ', ')) | Out-Null
         $notDone = if ($failed) { "`n`nNot done ($($failed.Count)):`n - " + ($failed -join "`n - ") } else { '' }
-        [GRMsg]::Show("Done. Free space gained: $($gained -join ', ').$notDone`n`nAnything still in the list was not removed - see the Log tab.") | Out-Null
+        [GRMsg]::Show("Free space gained: $($gained -join ', ').$notDone`n`nReview and Settings entries stay in the list. See Log for details.") | Out-Null
     }
 })
 
 $ui.BigFoldersBtn.Add_Click({
     $ui.BigFoldersBtn.IsEnabled = $false
     $drives = @(Get-GRFixedDrives | ForEach-Object { "$($_.DriveLetter):\" })
-    Start-GRWork -Label ('measuring folders on ' + ($drives -join ' ') + ' (can take several minutes)') -Script {
+    Start-GRWork -Unlock 'BigFoldersBtn' -Label ('measuring folders on ' + ($drives -join ' ') + ' (can take several minutes)') -Script {
         param($drives)
         $rows = @()
         foreach ($d in $drives) {
@@ -153,7 +166,7 @@ $ui.BigFoldersBtn.Add_Click({
         }
         $rows += @(Get-GRBigFolders -Root $env:USERPROFILE -Top 10)
         $rows += @(Get-GRBigFolders -Root $env:LOCALAPPDATA -Top 10)
-        $rows | Sort-Object Bytes -Descending | Select-Object -First 60
+        $rows | Sort-Object Path -Unique | Sort-Object Bytes -Descending | Select-Object -First 60
     } -Arguments (, $drives) -OnDone {
         param($res)
         $bigRows.Clear()
@@ -164,42 +177,73 @@ $ui.BigFoldersBtn.Add_Click({
 
 # ---- Game Boost / services / automation (top row)
 $ui.AutoBoostChk.IsChecked = Get-GRAutoBoost
-$ui.AutoBoostChk.Add_Click({ Set-GRAutoBoost -On ([bool]$ui.AutoBoostChk.IsChecked) | Out-Null })
+$ui.AutoBoostChk.Add_Click({
+    try { Set-GRAutoBoost -On ([bool]$ui.AutoBoostChk.IsChecked) | Out-Null }
+    catch {
+        $ui.AutoBoostChk.IsChecked = Get-GRAutoBoost
+        [GRMsg]::Show("Auto boost could not be changed. $($_.Exception.Message)") | Out-Null
+    }
+})
 $ui.AutoMaintChk.IsChecked = Get-GRAutoMaintenance
-$ui.AutoMaintChk.Add_Click({ Set-GRAutoMaintenance -On ([bool]$ui.AutoMaintChk.IsChecked) | Out-Null })
+$ui.AutoMaintChk.Add_Click({
+    try { Set-GRAutoMaintenance -On ([bool]$ui.AutoMaintChk.IsChecked) | Out-Null }
+    catch {
+        $ui.AutoMaintChk.IsChecked = Get-GRAutoMaintenance
+        [GRMsg]::Show("Weekly maintenance could not be changed. $($_.Exception.Message)") | Out-Null
+    }
+})
 
-$ui.BoostBtn.Add_Click({
-    $ui.BoostBtn.IsEnabled = $false
-    # one button: pause background services/apps AND disable the unneeded services (Undo boost restores both)
-    Start-GRWork -Label 'Game Boost' -Script { $b = Invoke-GRBoost | Select-Object -Last 1; Set-GRLeanServices | Out-Null; $b } -OnDone {
+$script:boostActions = 'BoostBtn','UnboostBtn','LeanBtn','UnleanBtn'
+function Start-GRServiceWork([string]$Label, [scriptblock]$Work) {
+    foreach ($key in $script:boostActions) { $ui[$key].IsEnabled = $false }
+    Start-GRWork -Modules 'Boost' -Unlock $script:boostActions -Label $Label -Script $Work -OnDone {
         param($res)
-        $r = $res | Where-Object { $_.PSObject.Properties['Services'] } | Select-Object -Last 1
-        $ui.OptInfo.Text = "Game Boost active: $($r.Services) background services paused, $($r.Apps) background apps closed, and unneeded services disabled (see Log). Open apps, tuning tools, audio, network, Xbox and launchers were left alone. Undo boost brings everything back."
-        $ui.BoostBtn.IsEnabled = $true
+        foreach ($key in $script:boostActions) { $ui[$key].IsEnabled = $true }
+        $r = $res[-1]
+        $ui.OptInfo.Text = $r.Message
+        if ($r.Failed) {
+            $ui.OptInfo.Text += " $($r.Failed) changes failed. See Log."
+            Set-GRWorkFailed 'Service changes incomplete'
+        }
+    }
+}
+$ui.BoostBtn.Add_Click({
+    if (-not (Confirm-GR 'Pause background services, close background apps and disable optional services until you undo Boost? Save your work first. Undo restores services. Closed apps must be reopened manually.')) { return }
+    Start-GRServiceWork 'Game Boost' {
+        $b = Invoke-GRBoost | Select-Object -Last 1
+        $s = Set-GRLeanServices | Select-Object -Last 1
+        [pscustomobject]@{ Message="Game Boost paused $($b.Services) background services, closed $($b.Apps) apps and disabled $($s.Changed) services. Undo restores services."; Failed=([int]$b.Failed + [int]$s.Failed) }
     }
 })
 $ui.UnboostBtn.Add_Click({
-    $ui.UnboostBtn.IsEnabled = $false
-    Start-GRWork -Label 'Undo Game Boost' -Script { Undo-GRBoost; Undo-GRLeanServices } -OnDone { $ui.OptInfo.Text = 'Game Boost undone: paused services started again and disabled services put back to how they were.'; $ui.UnboostBtn.IsEnabled = $true }
+    Start-GRServiceWork 'Undo Game Boost' {
+        $s = Undo-GRLeanServices | Select-Object -Last 1
+        $b = Undo-GRBoost | Select-Object -Last 1
+        [pscustomobject]@{ Message="Restored $($s.Changed) service settings and resumed $($b.Changed) paused services."; Failed=([int]$s.Failed + [int]$b.Failed) }
+    }
 })
 $ui.LeanBtn.Add_Click({
-    $ui.LeanBtn.IsEnabled = $false
-    Start-GRWork -Label 'disabling unneeded services' -Script { Set-GRLeanServices } -OnDone { $ui.OptInfo.Text = 'Unneeded services disabled (see Log). "Restore services" puts them back.'; $ui.LeanBtn.IsEnabled = $true }
+    Start-GRServiceWork 'disabling optional services' {
+        $s = Set-GRLeanServices | Select-Object -Last 1
+        [pscustomobject]@{ Message="Disabled $($s.Changed) optional services."; Failed=$s.Failed }
+    }
 })
 $ui.UnleanBtn.Add_Click({
-    $ui.UnleanBtn.IsEnabled = $false
-    Start-GRWork -Label 'restoring services' -Script { Undo-GRLeanServices } -OnDone { $ui.OptInfo.Text = 'Services restored to their original startup types.'; $ui.UnleanBtn.IsEnabled = $true }
+    Start-GRServiceWork 'restoring services' {
+        $s = Undo-GRLeanServices | Select-Object -Last 1
+        [pscustomobject]@{ Message="Restored $($s.Changed) service settings."; Failed=$s.Failed }
+    }
 })
 $ui.PingBtn.Add_Click({
     $ui.PingBtn.IsEnabled = $false
     $ui.Tabs.SelectedItem = ($ui.Tabs.Items | Where-Object { $_.Header -eq 'Log' })
-    Start-GRWork -Label 'network test (about 10 s)' -Script { Invoke-GRNetworkTest } -OnDone { $ui.PingBtn.IsEnabled = $true }
+    Start-GRWork -Modules 'Optimize' -Unlock 'PingBtn' -Label 'network test (about 10 s)' -Script { Invoke-GRNetworkTest } -OnDone { $ui.PingBtn.IsEnabled = $true }
 })
 
 # ---- Windows gaming settings (expander)
 $ui.OptScanBtn.Add_Click({
     $ui.OptScanBtn.IsEnabled = $false
-    Start-GRWork -Label 'checking settings' -Script { Get-GROptimizeStatus } -OnDone {
+    Start-GRWork -Modules 'Optimize' -Unlock 'OptScanBtn' -Label 'checking settings' -Script { Get-GROptimizeStatus } -OnDone {
         param($res)
         $optRows.Clear()
         foreach ($r in $res) {
@@ -230,7 +274,15 @@ $ui.OptUndoBtn.Add_Click({
 })
 
 $ui.UnstartBtn.Add_Click({
-    if (-not (Confirm-GR 'Put the removed startup apps back (iCloud, launchers, Gemini, Signal...)?')) { return }
+    if (-not (Confirm-GR 'Restore the startup apps previously backed up by PC Tuner?')) { return }
     $ui.UnstartBtn.IsEnabled = $false
-    Start-GRWork -Label 'restoring startup apps' -Script { Restore-GRStartupApps } -OnDone { $ui.OptInfo.Text = 'Startup apps restored - they start with Windows again.'; $ui.UnstartBtn.IsEnabled = $true }
+    Start-GRWork -Modules 'Boost' -Unlock 'UnstartBtn' -Label 'restoring startup apps' -Script { Restore-GRStartupApps } -OnDone {
+        param($res)
+        $ui.UnstartBtn.IsEnabled = $true
+        $ui.OptInfo.Text = "Startup entries restored: $($res[-1].Changed)."
+        if ($res[-1].Failed) {
+            $ui.OptInfo.Text += " $($res[-1].Failed) failed. See Log."
+            Set-GRWorkFailed 'Startup restore incomplete'
+        }
+    }
 })
