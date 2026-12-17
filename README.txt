@@ -15,6 +15,10 @@ Terminal colors and desktop readout. Explorer restarts when applying a full
 theme. Save any open file operations first. Windows default restores saved
 theme settings.
 
+Hide taskbar for fullscreen video is on by default. It applies to fullscreen
+browser and player windows on each screen, including browser F11 mode. Turn it
+off in Themes to stop the helper and remove its sign-in task.
+
 All themes share the same glass effects. For glass, install Windhawk and use
 Explore in Windhawk to add Windows 11 Taskbar Styler, Windows 11 Start Menu
 Styler, Windows 11 Notification Center Styler and Windows 11 File Explorer

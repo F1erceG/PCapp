@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.3
+
+The Windows menu test covered 50 controls across six tabs. Isolated fullscreen tests covered independent monitors, maximized windows, minimized players, native auto-hide, Start, exiting fullscreen and disabling the feature. Verified the standard-user sign-in task and checked fullscreen Firefox stacking on Windows 11.
+
 ## PC Tuner 1.0.2
 
 The off-screen menu test exercised 49 controls across all six tabs. The Downloads test used a real helper process, a temporary folder and simulated task registration. It covered a 160-file burst, partial downloads, browser renames, changing and locked files, conflicting names, theme icons, undo and shutdown. Tests left the feature off on the test PC.

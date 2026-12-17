@@ -14,6 +14,8 @@ Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a deskt
 
 ## Themes
 
+**Hide taskbar for fullscreen video** keeps the taskbar behind fullscreen windows in supported browsers and players, including Firefox, Chrome, Edge, Discord and VLC. Each display works independently. Fullscreen is detected from the window size, so browser F11 mode counts too. The setting defaults to on. The helper runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
+
 ![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)
 
 Choose a theme for the app, desktop, live system readout, Windows accents, Terminal, folders, file icons and Recycle Bin. Terminal, Obsidian, Midnight and Stealth are also included. Applying a full theme restarts Explorer, so finish any file transfers first.

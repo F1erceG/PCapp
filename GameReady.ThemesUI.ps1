@@ -1,7 +1,28 @@
 ﻿# Themes tab (dot-sourced by GameReady.ps1): a card per theme with its preview and an Apply button.
 Import-Module (Join-Path $here 'GameReady.Themes.psm1') -DisableNameChecking
+Import-Module (Join-Path $here 'GameReady.Fullscreen.psm1') -DisableNameChecking
 . (Join-Path $here 'GameReady.Style.ps1')
 Initialize-GRWindowStyle
+
+function Start-GRFullscreenChange([bool]$On,[bool]$Sync) {
+    $ui.FullscreenChk.IsEnabled = $false
+    Start-GRWork -Modules 'Fullscreen' -Label 'fullscreen taskbar' -Unlock 'FullscreenChk' -Script {
+        param($enable,$sync)
+        if ($sync) { Sync-GRFullscreen } else { Set-GRFullscreen $enable }
+    } -Arguments @($On,$Sync) -OnDone {
+        param($res)
+        $ui.FullscreenChk.IsChecked = [bool]$res[-1].Running
+        $ui.FullscreenChk.IsEnabled = $true
+    } -OnError {
+        $ui.FullscreenChk.IsChecked = [bool](Get-GRFullscreenState).Running
+    }
+}
+$ui.FullscreenChk.Add_Click({ Start-GRFullscreenChange ([bool]$ui.FullscreenChk.IsChecked) $false })
+$watchState = Get-GRFullscreenState
+$ui.FullscreenChk.IsChecked = [bool]$watchState.Running
+if (-not $selfTest -and $isAdmin -and $watchState.Enabled -and -not $watchState.Current) {
+    Start-GRFullscreenChange $true $true
+}
 
 function Update-GRThemeStatus {
     $currentTheme = Get-GRCurrentTheme

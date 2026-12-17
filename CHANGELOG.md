@@ -1,5 +1,11 @@
 # Release history
 
+## v1.0.3 (2026-12-17)
+
+- Fixed the taskbar appearing over fullscreen browser and player windows when focus changes, including on a second monitor.
+- Added **Hide taskbar for fullscreen video** under **Themes**. The setting is on by default and works across all themes. Turn it off to remove the sign-in task and restore normal Windows handling.
+- Taskbar transparency, Windows auto-hide and work areas stay unchanged.
+
 ## v1.0.2 (2026-12-17)
 
 - Added **Auto-sort new downloads** under **Organize**. Enable it separately on each PC. The lightweight helper sleeps while idle, groups arrivals and checks for unfinished transfers.

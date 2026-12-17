@@ -89,6 +89,8 @@ function Set-GRTuningStock {
 function Restore-GRTuning { Write-GRLog 'restore tuning'; $true }
 function Get-GRThemeList { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'catalog.json')) | ConvertFrom-Json | ForEach-Object { $_ } }
 function Get-GRCurrentTheme { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'theme.txt')) }
+function Get-GRFullscreenState { [pscustomobject]@{ Enabled=$true; Running=$true; Current=$true } }
+function Set-GRFullscreen($On) { [pscustomobject]@{ Enabled=$On; Running=$On; Current=$On } }
 function Set-GRTheme($Name) { [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'theme.txt'),$Name) }
 function Restore-GRTheme { Set-GRTheme 'Windows default' }
 function Test-GRTaskbarStyler { $true }
@@ -192,7 +194,7 @@ try {
     # Match each stub to the module that defines that API. A missing worker import
     # must fail the smoke test instead of accidentally resolving a catch-all stub.
     $moduleFor = @{}
-    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize','Downloads') {
+    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize','Downloads','Fullscreen') {
         $filename = "GameReady.$mod.psm1"
         $moduleText = [IO.File]::ReadAllText((Join-Path $sourceRoot $filename))
         foreach ($match in [regex]::Matches($moduleText,'(?im)^function\s+([\w-]+)\b')) {
@@ -350,6 +352,11 @@ try {
     Invoke-MenuButton MainGoBtn
     Assert-MenuLog 'waste duplicate second.jpg first.jpg'
     Select-MenuTab 3
+    Assert-Menu $ui.FullscreenChk.IsChecked 'Fullscreen preference missing'
+    Invoke-MenuButton FullscreenChk
+    Assert-Menu (-not $ui.FullscreenChk.IsChecked) 'Fullscreen disable failed'
+    Invoke-MenuButton FullscreenChk
+    Assert-Menu $ui.FullscreenChk.IsChecked 'Fullscreen enable failed'
     Assert-Menu ($ui.ThemeCards.Children.Count -eq 9) 'Theme count changed'
     $firstTheme = $ui.ThemeCards.Children[0].Child.Children[-1].Children[0]
     Invoke-MenuButton "theme-$($firstTheme.Tag)" Yes $firstTheme
@@ -365,6 +372,7 @@ try {
         Assert-Menu ($window.Resources['GRAccent'].Color.ToString().EndsWith($colors[$card.Tag].TrimStart('#'))) 'Wrong themed accent'
     }
     Invoke-MenuButton ThemeDefaultBtn
+    Assert-Menu $ui.FullscreenChk.IsChecked 'Restoring a theme changed fullscreen behavior'
     Assert-Menu ((Get-GRCurrentTheme) -eq 'Windows default' -and $window.Background -is [Windows.Media.SolidColorBrush]) 'Theme reset did not clear artwork'
     Select-MenuTab 4
     Invoke-MenuButton ReminderChk
