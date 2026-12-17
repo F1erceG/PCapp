@@ -1,0 +1,54 @@
+# Publish source and known assets only. Runtime data and one-off scripts stay private.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/README.txt
+!/CHANGELOG.md
+!/VERSION
+!/update-key.xml
+!/GameReady*.ps1
+!/GameReady*.psm1
+!/terminal-live.ps1
+!/theme-finish.ps1
+!/Start PC Tuner.cmd
+!/Install PC Tuner.cmd
+!/Make PC Tuner zip.cmd
+!/Make portable zip.ps1
+!/Icons/
+/Icons/*
+!/Icons/*.ico
+!/Themes/
+/Themes/*
+!/Themes/Terminal/
+!/Themes/Obsidian/
+!/Themes/Midnight/
+!/Themes/Stealth/
+!/Themes/Vesper/
+!/Themes/Aurora/
+!/Themes/Outrun/
+!/Themes/Abyss/
+!/Themes/Solstice/
+/Themes/*/*
+!/Themes/*/preview.png
+!/Themes/*/wall_*.png
+!/Themes/*/recycle_empty.ico
+!/Themes/*/recycle_full.ico
+!/Themes/*/recycle_empty.png
+!/Themes/*/recycle_full.png
+!/build/
+/build/*
+!/build/ThemeArt.cs
+!/build/FolderGallery.ps1
+!/build/Publish-Release.ps1
+!/build/Test-Release.ps1
+!/build/Test-Explorer.ps1
+!/docs/
+/docs/*
+!/docs/themes.jpg
+!/docs/folders.jpg
+!/docs/release-log.md
+desktop.ini
+*.log
+*.dpapi
+*.pfx

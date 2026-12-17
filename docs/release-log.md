@@ -1,0 +1,16 @@
+# Verification log
+
+## PC Tuner 1.0.0
+
+| Area | Result |
+| --- | --- |
+| Windows PowerShell | All packaged scripts parsed successfully. All six app tabs opened during a read-only scan. |
+| Installer | First installation and repair produced one working desktop shortcut, including a redirected desktop and a path containing an apostrophe. |
+| Updates | Verified the signed package, rejected altered metadata, simulated an older installation, exercised a failed connection and rolled back a locked-file update. Local settings and backups survived. |
+| Desktop | Verified readout rendering, accent switching and exit on restore. Cold boot timing varies and was not measured. |
+| Themes | Checked all nine theme cards, two wallpaper formats, Terminal palettes and Recycle Bin icons. |
+| Icons | Decoded eight sizes for each sampled icon. Tested 49 extension registrations, switching palettes, repeated application and restoration against isolated registry keys. |
+| Explorer | Tested shared blur settings, A-Z sorting, reapplication and restore in isolated settings. Actual glass requires the Windhawk mods. |
+| Organize | Checked fresh install, redirected library folders, duplicate destinations, icon changes before and after organizing, custom icon preservation and undo. |
+
+This log contains test results only. Local scan details, screenshots, hardware information and personal files are excluded.

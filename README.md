@@ -1,0 +1,37 @@
+# PC Tuner
+
+A Windows 11 desktop utility for themed workspaces, file organization, cleanup and driver checks.
+
+**[Download PC Tuner for Windows](https://github.com/F1erceG/PCapp/releases/latest/download/PC-Tuner-portable.zip)** · [Release history](https://github.com/F1erceG/PCapp/releases) · [Test log](docs/release-log.md)
+
+Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a desktop shortcut and opens the app. Windows asks for administrator rights for system tools. Existing PC Tuner installations keep their local settings, logs and undo history. Use **Start PC Tuner.cmd** to run from a permanent portable folder.
+
+## Themes
+
+![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)
+
+Choose a theme for the app, desktop, live system readout, Windows accents, Terminal, folders, file icons and Recycle Bin. Terminal, Obsidian, Midnight and Stealth are also included. Applying a full theme restarts Explorer, so finish any file transfers first.
+
+Every theme uses the same transparency settings for the taskbar, Start, notifications, flyouts and File Explorer. These effects use [Windhawk](https://windhawk.net/). Enable Windows transparency effects and install the four Windows 11 Styler mods for Taskbar, Start Menu, Notification Center and File Explorer. Taskbar Dock Animation provides hover animation. The artwork and icon features work independently of Windhawk.
+
+![Matching folder and file icon sets](docs/folders.jpg)
+
+## Organize
+
+- **Apply icons & A-Z** changes eligible folder icons, registers icons for 49 file extensions and sorts standard Explorer folder views by name. It leaves files in place. Use **Restore icons & order** to restore the saved settings.
+- **Preview everything** lists proposed moves and additional folder colors. It uses Windows library paths, including relocated folders. Document and media sorting is opt-in. Confirm the selected actions and use **Undo last** to reverse the last run.
+- **Find duplicates** compares local files in Desktop, Documents, Downloads, Pictures, Music and Videos by size and SHA-256. Review matches before recycling. Hidden, offline, linked and protected paths may be skipped.
+
+Windows may display thumbnails or app-provided icons instead of extension icons. Reopen Explorer or sign out if Windows caches an older view. PC Tuner leaves default apps, executable icons and shortcut targets intact.
+
+## Updates and privacy
+
+PC Tuner checks the latest public GitHub release on launch. It verifies the release signature and ZIP digest before replacing application files. A failed check leaves the installed version available. The readout runs separately at sign-in without a network check.
+
+Raw logs, hardware readings, screenshots, journals and backup files remain local. The public [changelog](CHANGELOG.md) and [verification log](docs/release-log.md) describe releases. PC Tuner sends no diagnostic uploads. Driver and update checks contact the relevant providers.
+
+## Development
+
+The app runs on Windows PowerShell 5.1. Run **Make PC Tuner zip.cmd** to package the allowlisted files. Run `build/Test-Explorer.ps1` for the isolated Explorer sorting test. `build/FolderGallery.ps1` checks icon rendering. The wallpaper generator is in `build/ThemeArt.cs`.
+
+For a new official update, increment `VERSION`, add a matching changelog entry and push the reviewed changes to main. Run `powershell.exe -NoProfile -File .\build\Publish-Release.ps1 -Publish` from the publisher's Windows profile. The release script validates the signing key, builds and tests the package, then uploads it as a draft before publishing. Without `-Publish` it builds and tests locally. The private key is protected by Windows DPAPI outside the repository. Keep the publisher profile backed up.
