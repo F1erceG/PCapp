@@ -31,6 +31,7 @@ try {
 & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Zip $zip -Metadata $meta
 & (Join-Path $PSScriptRoot 'Test-Explorer.ps1')
 & (Join-Path $PSScriptRoot 'Test-Fullscreen.ps1')
+& (Join-Path $PSScriptRoot 'Test-YouTube.ps1')
 if (-not $Publish) { return }
 
 if (git -C $root status --porcelain --untracked-files=normal) { throw 'Commit the reviewed files before publishing.' }

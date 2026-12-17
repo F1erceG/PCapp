@@ -285,6 +285,8 @@ Import-Module (Join-Path $here 'GameReady.Core.psm1') -Force -DisableNameCheckin
             <Button Name="ThemeDefaultBtn" Content="Windows default (undo themes)" Margin="20,0,0,0" Padding="12,4"/>
             <CheckBox Name="FullscreenChk" Content="Hide taskbar for fullscreen video" Margin="16,0,0,0" VerticalAlignment="Center"
               ToolTip="Applies to fullscreen browser and player windows on each display. Runs at sign-in while enabled. Regular windows and taskbar transparency stay unchanged."/>
+            <CheckBox Name="YouTubeChk" Content="Auto-skip YouTube ads in Firefox" Margin="16,0,0,0" VerticalAlignment="Center"
+              ToolTip="Press Skip as soon as it appears in the selected tab of a visible Firefox window. Ads without Skip play normally. Runs at sign-in while enabled. No extension or playback speed changes."/>
           </WrapPanel>
           <TextBlock DockPanel.Dock="Top" Name="ThemeStyler" TextWrapping="Wrap" Foreground="#AAAAAA" Margin="0,0,0,8"/>
           <TextBlock DockPanel.Dock="Bottom" TextWrapping="Wrap" Foreground="#888888" Margin="0,8,0,0"

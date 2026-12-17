@@ -5,10 +5,10 @@ function Get-GRPackageFiles([string]$Root) {
     # Never recursively package the working folder. It may contain private backup and log files.
     'GameReady.ps1','GameReady.Install.ps1','GameReady.Update.psm1','terminal-live.ps1','theme-finish.ps1',
         'Start PC Tuner.cmd','Install PC Tuner.cmd','README.txt','update-key.xml'
-    foreach ($module in 'Boost','Core','Desktop','Downloads','Drivers','Explorer','FileIcons','Fullscreen','Icons','Optimize','Organize','Themes','Tuning','Waste') {
+    foreach ($module in 'Boost','Core','Desktop','Downloads','Drivers','Explorer','FileIcons','Fullscreen','Icons','Optimize','Organize','Themes','Tuning','Waste','YouTube') {
         "GameReady.$module.psm1"
     }
-    foreach ($view in 'MainUI','OrganizeUI','ThemesUI','TuningUI','Style') { "GameReady.$view.ps1" }
+    foreach ($view in 'MainUI','OrganizeUI','ThemesUI','TuningUI','Style','Helper') { "GameReady.$view.ps1" }
     foreach ($icon in 'AI','Apps','Archives','Certificates','Default','Desktop','Dev','Documents','Downloads',
         'GameReady','Games','Installers','Launchers','Military','Mobile','Mods','Music','Other','PC Tools','Photos','Saves','Videos') {
         "Icons\$icon.ico"

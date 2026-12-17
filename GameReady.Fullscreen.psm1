@@ -260,88 +260,13 @@ internal static class FullscreenTaskbar {
 '@
 }
 
-function Get-GRFullscreenProgram([switch]$Build) {
-    $source=(Get-GRFullscreenSource).Replace("`r`n","`n")
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { $hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($source))).Replace('-','').Substring(0,16) }
-    finally { $sha.Dispose() }
-    $exe=Join-Path $script:HelperDir "PC-Tuner-Fullscreen-$hash.exe"
-    if ($Build -and -not [IO.File]::Exists($exe)) {
-        [void][IO.Directory]::CreateDirectory($script:HelperDir)
-        $tmp=Join-Path $script:HelperDir ([guid]::NewGuid().ToString('N')+'.exe')
-        try {
-            Add-Type -TypeDefinition $source -Language CSharp -OutputAssembly $tmp -OutputType WindowsApplication -ErrorAction Stop
-            [IO.File]::Move($tmp,$exe)
-        } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
-    }
-    $exe
-}
-function Test-GRFullscreenReady {
-    try {
-        $ready=[Threading.EventWaitHandle]::OpenExisting($script:Channel+'-ready')
-        try { $ready.WaitOne(0) } finally { $ready.Dispose() }
-    } catch { $false }
-}
-function Stop-GRFullscreenProgram {
-    if (-not (Test-GRFullscreenReady)) { return }
-    $stop=[Threading.EventWaitHandle]::OpenExisting($script:Channel+'-stop')
-    try { [void]$stop.Set() } finally { $stop.Dispose() }
-    for ($i=0;$i -lt 100;$i++) {
-        if (-not (Test-GRFullscreenReady)) { return }
-        Start-Sleep -Milliseconds 50
-    }
-    throw 'The fullscreen helper did not exit.'
-}
-function Get-GRFullscreenState {
-    $running=Test-GRFullscreenReady
-    [pscustomobject]@{ Enabled=($running -or -not [IO.File]::Exists($script:Preference)); Running=$running
-        Current=($running -and [IO.File]::Exists((Get-GRFullscreenProgram))) }
-}
-function Set-GRFullscreen([bool]$On) {
-    $ErrorActionPreference='Stop'
-    $task=Get-ScheduledTask -TaskName $script:TaskName -ErrorAction Ignore
-    if ($task -and ($task.Actions.Count -ne 1 -or
-        [IO.Path]::GetDirectoryName($task.Actions[0].Execute) -ne $script:HelperDir -or
-        [IO.Path]::GetFileName($task.Actions[0].Execute) -notmatch '^PC-Tuner-Fullscreen-[A-F0-9]{16}\.exe$')) {
-        throw 'A different task already uses the fullscreen helper name.'
-    }
-    if (-not $On) {
-        [void][IO.Directory]::CreateDirectory($script:HelperDir)
-        Stop-GRFullscreenProgram
-        if ($task) { Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false }
-        [IO.File]::WriteAllText($script:Preference,'Disabled in PC Tuner')
-        return Get-GRFullscreenState
-    }
-    $program=Get-GRFullscreenProgram -Build
-    $changed=$false
-    if (-not $task -or $task.Actions[0].Execute -ne $program -or $task.Actions[0].Arguments -ne $script:Channel -or $task.State -eq 'Disabled') {
-        $user=[Security.Principal.WindowsIdentity]::GetCurrent().Name
-        $trigger=New-ScheduledTaskTrigger -AtLogOn -User $user
-        $principal=New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
-        $action=New-ScheduledTaskAction -Execute $program -Argument $script:Channel
-        $settings=New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
-        Stop-GRFullscreenProgram
-        Register-ScheduledTask -TaskName $script:TaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description 'Keep the taskbar behind fullscreen video on each monitor. Turn off in PC Tuner > Themes.' -Force | Out-Null
-        $changed=$true
-    }
-    if (-not (Test-GRFullscreenReady)) {
-        try {
-            if ($changed -or $task.State -ne 'Running') { Start-ScheduledTask -TaskName $script:TaskName }
-            for ($i=0;$i -lt 100;$i++) {
-                if (Test-GRFullscreenReady) { break }
-                Start-Sleep -Milliseconds 80
-            }
-            if (-not (Test-GRFullscreenReady)) { throw 'Fullscreen helper did not start.' }
-        } catch {
-            if (-not $task) { Unregister-ScheduledTask -TaskName $script:TaskName -Confirm:$false -ErrorAction Ignore }
-            throw
-        }
-    }
-    if ([IO.File]::Exists($script:Preference)) { [IO.File]::Delete($script:Preference) }
-    Get-GRFullscreenState
-}
-function Sync-GRFullscreen {
-    if ([IO.File]::Exists($script:Preference)) { return Get-GRFullscreenState }
-    Set-GRFullscreen $true
-}
+$script:HelperName='Fullscreen'
+$script:DefaultOn=$true
+$script:HelperRefs=$null
+$script:HelperDescription='Keep the taskbar behind fullscreen video on each monitor. Turn off in PC Tuner > Themes.'
+. (Join-Path $PSScriptRoot 'GameReady.Helper.ps1')
+function Get-GRHelperSource { Get-GRFullscreenSource }
+function Get-GRFullscreenState { Get-GRHelperState }
+function Set-GRFullscreen([bool]$On) { Set-GRHelper $On }
+function Sync-GRFullscreen { Sync-GRHelper }
 Export-ModuleMember -Function Get-GRFullscreenState,Set-GRFullscreen,Sync-GRFullscreen

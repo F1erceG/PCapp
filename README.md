@@ -14,6 +14,8 @@ Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a deskt
 
 ## Themes
 
+**Auto-skip YouTube ads in Firefox** is optional on each PC. The helper uses Windows accessibility controls to press Skip on a YouTube watch or live page in the selected tab of a visible Firefox window. It checks the page address and player locally and saves no browsing history. It leaves sound and speed alone. Ads without an available Skip button play through. Turn it off here to stop the helper and remove its sign-in task.
+
 **Hide taskbar for fullscreen video** keeps the taskbar behind fullscreen windows in supported browsers and players, including Firefox, Chrome, Edge, Discord and VLC. Each display works independently. Fullscreen is detected from the window size, so browser F11 mode counts too. The setting defaults to on. The helper runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
 
 ![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)

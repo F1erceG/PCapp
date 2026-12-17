@@ -1,6 +1,7 @@
 ﻿# Themes tab (dot-sourced by GameReady.ps1): a card per theme with its preview and an Apply button.
 Import-Module (Join-Path $here 'GameReady.Themes.psm1') -DisableNameChecking
 Import-Module (Join-Path $here 'GameReady.Fullscreen.psm1') -DisableNameChecking
+Import-Module (Join-Path $here 'GameReady.YouTube.psm1') -DisableNameChecking
 . (Join-Path $here 'GameReady.Style.ps1')
 Initialize-GRWindowStyle
 
@@ -22,6 +23,26 @@ $watchState = Get-GRFullscreenState
 $ui.FullscreenChk.IsChecked = [bool]$watchState.Running
 if (-not $selfTest -and $isAdmin -and $watchState.Enabled -and -not $watchState.Current) {
     Start-GRFullscreenChange $true $true
+}
+
+function Start-GRYouTubeChange([bool]$On,[bool]$Sync) {
+    $ui.YouTubeChk.IsEnabled = $false
+    Start-GRWork -Modules 'YouTube' -Label 'YouTube ad skipping' -Unlock 'YouTubeChk' -Script {
+        param($enable,$sync)
+        if ($sync) { Sync-GRYouTube } else { Set-GRYouTube $enable }
+    } -Arguments @($On,$Sync) -OnDone {
+        param($res)
+        $ui.YouTubeChk.IsChecked = [bool]$res[-1].Running
+        $ui.YouTubeChk.IsEnabled = $true
+    } -OnError {
+        $ui.YouTubeChk.IsChecked = [bool](Get-GRYouTubeState).Running
+    }
+}
+$ui.YouTubeChk.Add_Click({ Start-GRYouTubeChange ([bool]$ui.YouTubeChk.IsChecked) $false })
+$ytState = Get-GRYouTubeState
+$ui.YouTubeChk.IsChecked = [bool]$ytState.Running
+if (-not $selfTest -and $isAdmin -and $ytState.Enabled -and -not $ytState.Current) {
+    Start-GRYouTubeChange $true $true
 }
 
 function Update-GRThemeStatus {

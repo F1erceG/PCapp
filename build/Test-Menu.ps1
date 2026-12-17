@@ -91,6 +91,8 @@ function Get-GRThemeList { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'cata
 function Get-GRCurrentTheme { [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'theme.txt')) }
 function Get-GRFullscreenState { [pscustomobject]@{ Enabled=$true; Running=$true; Current=$true } }
 function Set-GRFullscreen($On) { [pscustomobject]@{ Enabled=$On; Running=$On; Current=$On } }
+function Get-GRYouTubeState { [pscustomobject]@{ Enabled=$false; Running=$false; Current=$false } }
+function Set-GRYouTube($On) { [pscustomobject]@{ Enabled=$On; Running=$On; Current=$On } }
 function Set-GRTheme($Name) { [IO.File]::WriteAllText((Join-Path $PSScriptRoot 'theme.txt'),$Name) }
 function Restore-GRTheme { Set-GRTheme 'Windows default' }
 function Test-GRTaskbarStyler { $true }
@@ -194,7 +196,7 @@ try {
     # Match each stub to the module that defines that API. A missing worker import
     # must fail the smoke test instead of accidentally resolving a catch-all stub.
     $moduleFor = @{}
-    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize','Downloads','Fullscreen') {
+    foreach ($mod in 'Core','Boost','Drivers','Optimize','Waste','Themes','Tuning','Organize','Downloads','Fullscreen','YouTube') {
         $filename = "GameReady.$mod.psm1"
         $moduleText = [IO.File]::ReadAllText((Join-Path $sourceRoot $filename))
         foreach ($match in [regex]::Matches($moduleText,'(?im)^function\s+([\w-]+)\b')) {
@@ -357,6 +359,11 @@ try {
     Assert-Menu (-not $ui.FullscreenChk.IsChecked) 'Fullscreen disable failed'
     Invoke-MenuButton FullscreenChk
     Assert-Menu $ui.FullscreenChk.IsChecked 'Fullscreen enable failed'
+    Assert-Menu (-not $ui.YouTubeChk.IsChecked) 'YouTube must start off'
+    Invoke-MenuButton YouTubeChk
+    Assert-Menu ($ui.YouTubeChk.IsChecked -and $ui.FullscreenChk.IsChecked) 'YouTube enable failed'
+    Invoke-MenuButton YouTubeChk
+    Assert-Menu (-not $ui.YouTubeChk.IsChecked -and $ui.FullscreenChk.IsChecked) 'YouTube disable failed'
     Assert-Menu ($ui.ThemeCards.Children.Count -eq 9) 'Theme count changed'
     $firstTheme = $ui.ThemeCards.Children[0].Child.Children[-1].Children[0]
     Invoke-MenuButton "theme-$($firstTheme.Tag)" Yes $firstTheme

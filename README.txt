@@ -19,6 +19,11 @@ Hide taskbar for fullscreen video is on by default. It applies to fullscreen
 browser and player windows on each screen, including browser F11 mode. Turn it
 off in Themes to stop the helper and remove its sign-in task.
 
+Auto-skip YouTube ads in Firefox is optional on each PC. Turn it on in Themes
+to press Skip when available in the selected tab of a visible Firefox window.
+It runs at sign-in and leaves playback speed and sound alone. Ads without a
+Skip button play through. Turn it off to remove the sign-in task.
+
 All themes share the same glass effects. For glass, install Windhawk and use
 Explore in Windhawk to add Windows 11 Taskbar Styler, Windows 11 Start Menu
 Styler, Windows 11 Notification Center Styler and Windows 11 File Explorer

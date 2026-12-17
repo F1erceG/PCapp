@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.4
+
+The menu test passed 325 checks across 51 controls. YouTube tests covered watch-page addresses, unrelated sites, ad and button classes, retry limits and opt-in behavior. A separate Firefox profile exercised simulated ads with hidden, disabled and lookalike buttons. Verified the standard-user sign-in task and player detection on a live YouTube page. The signed package passed installation, upgrade, offline startup, rollback, Explorer and fullscreen checks.
+
 ## PC Tuner 1.0.3
 
 The Windows menu test covered 50 controls across six tabs. Isolated fullscreen tests covered independent monitors, maximized windows, minimized players, native auto-hide, Start, exiting fullscreen and disabling the feature. Verified the standard-user sign-in task and checked fullscreen Firefox stacking on Windows 11.

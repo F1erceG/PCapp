@@ -48,6 +48,7 @@
 !/build/Test-Cleanup.ps1
 !/build/Test-Downloads.ps1
 !/build/Test-Fullscreen.ps1
+!/build/Test-YouTube.ps1
 !/build/Test-Waste.ps1
 !/build/Test-Drivers.ps1
 !/build/Test-Tuning.ps1

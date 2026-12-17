@@ -1,5 +1,10 @@
 # Release history
 
+## v1.0.4 (2026-12-18)
+
+- Added **Auto-skip YouTube ads in Firefox** under **Themes**. Enable it once per PC to press Skip when YouTube makes it available in a visible Firefox window.
+- Playback speed, sound and existing extensions stay unchanged. Ads without a Skip button play through.
+
 ## v1.0.3 (2026-12-17)
 
 - Fixed the taskbar appearing over fullscreen browser and player windows when focus changes, including on a second monitor.

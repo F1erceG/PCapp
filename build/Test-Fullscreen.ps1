@@ -117,8 +117,8 @@ try {
         $script:Channel='Fixture'
         $script:Count=0
         $script:Ready=$false
-        function Test-GRFullscreenReady { $script:Ready }
-        function Stop-GRFullscreenProgram { $script:Ready=$false }
+        function Test-GRHelperReady { $script:Ready }
+        function Stop-GRHelperProgram { $script:Ready=$false }
         function Get-ScheduledTask { $script:Task }
         function New-ScheduledTaskTrigger([switch]$AtLogOn,$User) { if (-not $AtLogOn) { throw 'Missing trigger' } }
         function New-ScheduledTaskPrincipal($UserId,$LogonType,$RunLevel) { if ($RunLevel -ne 'Limited') {throw 'Expected limited user'} }
