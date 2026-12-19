@@ -1,4 +1,4 @@
-param([string]$OutFile = (Join-Path (Split-Path $PSScriptRoot) 'PC-Tuner-portable.zip'))
+param([string]$OutFile = (Join-Path (Split-Path $PSScriptRoot) 'PC-Tuner-portable.zip'), [switch]$Compact)
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'GameReady.Update.psm1') -Force -DisableNameChecking
 Add-Type -AssemblyName System.IO.Compression.FileSystem, System.IO.Compression
@@ -7,6 +7,7 @@ try {
     $archive = [IO.Compression.ZipFile]::Open($pending, 'Create')
     try {
         foreach ($name in Get-GRPackageFiles $PSScriptRoot) {
+            if ($Compact -and $name -match '^(Icons|Themes)\\') { continue }
             $source = Join-Path $PSScriptRoot $name
             $dest = 'PC Tuner/' + $name.Replace('\','/')
             $level = if ($name -match '\.(png|ico)$') { 'NoCompression' } else { 'Optimal' }

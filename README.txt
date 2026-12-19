@@ -42,8 +42,10 @@ the items to apply. Undo last reverses the last organize run. Find duplicates
 checks the content of local library files. Review each match before cleanup.
 
 Updates
-Each normal app launch checks F1erceG/PCapp on GitHub for a newer signed
-release. PC Tuner keeps working offline. Logs and backups stay on this PC.
+Open the desktop shortcut once and wait for the window. PC Tuner checks for
+signed updates on GitHub, reuses verified artwork and retries interrupted
+downloads. A failed update is shown in the title bar. See Log for details.
+PC Tuner keeps working offline. Logs and backups stay on this PC.
 Windows PowerShell 5.1 is included in Windows 11. No GitHub account is needed.
 
 https://github.com/F1erceG/PCapp/releases/latest

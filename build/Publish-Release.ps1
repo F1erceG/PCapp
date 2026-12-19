@@ -26,7 +26,17 @@ try {
     $size = (Get-Item -LiteralPath $zip).Length
     $info = [Text.Encoding]::ASCII.GetBytes("PCapp|$version|$size|$sha")
     $signature = [Convert]::ToBase64String($rsa.SignData($info,'SHA256'))
-    [IO.File]::WriteAllText($meta,([ordered]@{ version=$version; size=$size; sha256=$sha; signature=$signature } | ConvertTo-Json))
+    $compact = Join-Path (Split-Path $root) 'PC-Tuner-update.pkg'
+    & (Join-Path $root 'Make portable zip.ps1') -OutFile $compact -Compact
+    Import-Module (Join-Path $root 'GameReady.Update.psm1') -DisableNameChecking -Force
+    $assets = & (Get-Module GameReady.Update) { param($dir) Get-GRAssetDigest $dir } $root
+    if (-not $assets) { throw 'Missing artwork in release.' }
+    $smallHash = (Get-FileHash -LiteralPath $compact -Algorithm SHA256).Hash
+    $smallSize = (Get-Item -LiteralPath $compact).Length
+    $payload = [Text.Encoding]::ASCII.GetBytes("PCapp|$version|$smallSize|$smallHash|assets|$assets")
+    $small = [ordered]@{ version=$version; size=$smallSize; sha256=$smallHash; assets=$assets
+        signature=[Convert]::ToBase64String($rsa.SignData($payload,'SHA256')) }
+    [IO.File]::WriteAllText($meta,([ordered]@{ version=$version; size=$size; sha256=$sha; signature=$signature; compact=$small } | ConvertTo-Json))
 } finally { $rsa.Dispose() }
 & (Join-Path $PSScriptRoot 'Test-Release.ps1') -Zip $zip -Metadata $meta
 & (Join-Path $PSScriptRoot 'Test-Explorer.ps1')
@@ -49,9 +59,9 @@ if (-not $notes.StartsWith($version + ' ')) { throw 'Start the changelog with th
 $notes = $notes.Substring($notes.IndexOf([char]10)).Trim() + [Environment]::NewLine + [Environment]::NewLine + 'SHA-256  ' + $sha
 $body = @{ tag_name="v$version"; name="PC Tuner $version"; target_commitish=$commit; body=$notes; draft=$true } | ConvertTo-Json
 $draft = Invoke-RestMethod -Uri $api -Method Post -Headers $headers -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($body))
-foreach ($file in $zip,$meta) {
+foreach ($file in $zip,$compact,$meta) {
     $filename = Split-Path $file -Leaf
-    $mime = if ($file -eq $zip) { 'application/zip' } else { 'application/json' }
+    $mime = if ($file -eq $meta) { 'application/json' } elseif ($file -eq $compact) { 'application/octet-stream' } else { 'application/zip' }
     $url = "https://uploads.github.com/repos/F1erceG/PCapp/releases/$($draft.id)/assets?name=$filename"
     $asset = Invoke-RestMethod -Uri $url -Method Post -Headers $headers -ContentType $mime -InFile $file -TimeoutSec 300
     if ($asset.state -ne 'uploaded' -or $asset.size -ne (Get-Item -LiteralPath $file).Length) { throw "Asset upload failed for $filename" }

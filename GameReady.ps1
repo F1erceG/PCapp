@@ -1,7 +1,7 @@
 ﻿# PC Tuner (files keep the GameReady.* names) - clean, organize, tune and theme this PC.
 # Runs as admin (relaunches itself elevated). Long tasks run in a background runspace so the window stays responsive.
 
-param([switch]$Prepared)
+param([switch]$Prepared, [switch]$UpdateFailed)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 
@@ -12,7 +12,9 @@ $selfTest = $env:GAMEREADY_SELFTEST -eq '1'   # opens the window briefly without
 if (-not $selfTest -and -not $Prepared) {
     Import-Module (Join-Path $here 'GameReady.Update.psm1') -DisableNameChecking
     try { Set-GRShortcut } catch { Write-Warning $_.Exception.Message }
-    $changed = Invoke-GRUpdate -SkipIfBusy
+    $failedCheck = $false
+    $changed = Invoke-GRUpdate -SkipIfBusy -Failed ([ref]$failedCheck)
+    $UpdateFailed = $failedCheck
     if ($null -eq $changed) { return }
     if ($isAdmin -and $changed) {
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '" -Prepared')
@@ -20,7 +22,9 @@ if (-not $selfTest -and -not $Prepared) {
     }
 }
 if (-not $isAdmin -and -not $selfTest) {
-    Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '" -Prepared')
+    $launch = '-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '" -Prepared'
+    if ($UpdateFailed) { $launch += ' -UpdateFailed' }
+    Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList $launch
     return
 }
 
@@ -617,6 +621,7 @@ $ui.LenovoOpenBtn.Add_Click({
 . (Join-Path $here 'GameReady.ThemesUI.ps1')
 if (-not $selfTest -and $isAdmin) { Repair-GRExplorerGlass; Update-GRThemeStatus }
 $window.Title = 'PC Tuner ' + [IO.File]::ReadAllText((Join-Path $here VERSION)).Trim()
+if ($UpdateFailed) { $window.Title += '   |   Update failed. Retrying next launch. See Log.' }
 
 function Start-GRIconWork([bool]$Restore) {
     if ($script:jobs.Count) { [GRMsg]::Show('Wait for the current task to finish first.') | Out-Null; return }

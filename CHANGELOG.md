@@ -1,5 +1,11 @@
 # Release history
 
+## v1.0.6 (2026-12-19)
+
+- PC Tuner retries interrupted downloads and checks for fresh release information each time you open it. If the update fails, the title bar points to the Log tab.
+- Future updates reuse verified wallpapers and icons. PC Tuner automatically downloads the full package if the artwork changes or needs repair.
+- Versions through 1.0.5 use their existing updater to download this release in full. Open the shortcut once and wait for the window. No reinstall is needed for routine updates.
+
 ## v1.0.5 (2026-12-19)
 
 - Hide the taskbar on the matching display for fullscreen apps and focused, maximized Discord. Other maximized apps keep their taskbar.

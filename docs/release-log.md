@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.6
+
+Release tests simulate an interrupted first request, a compact update with unchanged artwork, a tampered asset digest, a full repair for damaged artwork and a failed offline check.
+
 ## PC Tuner 1.0.5
 
 The menu test passed 325 checks across 51 controls. Simulated windows covered fullscreen apps, maximized Discord, changing focus, multiple monitors and taskbar restoration. The release checks cover duplicate launches during updates, wallpaper fallback, left alignment in all nine themes and shared transparency.

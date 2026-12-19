@@ -70,7 +70,20 @@ function Write-GRUpdateLog([string]$Line) {
     } catch {}
 }
 
-function Test-GRReleaseSignature($Manifest) {
+function Get-GRAssetDigest([string]$Root) {
+    # Bind the compact package to the exact bundled art, excluding runtime files.
+    $entries = foreach ($name in Get-GRPackageFiles $Root) {
+        if ($name -notmatch '^(Icons|Themes)\\') { continue }
+        $file = Join-Path $Root $name
+        if (-not [IO.File]::Exists($file)) { return '' }
+        $name + '|' + (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+    }
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes(($entries -join '|')))).Replace('-','') }
+    finally { $hash.Dispose() }
+}
+
+function Test-GRReleaseSignature($Manifest, [switch]$Compact) {
     if ($Manifest.version -cnotmatch '^\d{1,5}\.\d{1,5}\.\d{1,5}$' -or
         $Manifest.sha256 -cnotmatch '^[A-F0-9]{64}$' -or
         ([long]$Manifest.size -lt 1 -or [long]$Manifest.size -gt 250MB)) { return $false }
@@ -78,7 +91,12 @@ function Test-GRReleaseSignature($Manifest) {
     $rsa.PersistKeyInCsp = $false
     try {
         $rsa.FromXmlString([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'update-key.xml')))
-        $bytes = [Text.Encoding]::ASCII.GetBytes("PCapp|$($Manifest.version)|$($Manifest.size)|$($Manifest.sha256)")
+        $message = "PCapp|$($Manifest.version)|$($Manifest.size)|$($Manifest.sha256)"
+        if ($Compact) {
+            if ($Manifest.assets -cnotmatch '^[A-F0-9]{64}$') { return $false }
+            $message += "|assets|$($Manifest.assets)"
+        }
+        $bytes = [Text.Encoding]::ASCII.GetBytes($message)
         $rsa.VerifyData($bytes, 'SHA256', [Convert]::FromBase64String($Manifest.signature))
     } finally { $rsa.Dispose() }
 }
@@ -88,6 +106,8 @@ function Receive-GRFile([string]$Uri, [string]$Path, [int]$MaxBytes, [int]$Timeo
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     $client = [Net.Http.HttpClient]::new()
     $client.DefaultRequestHeaders.UserAgent.ParseAdd('PC-Tuner/1')
+    $client.DefaultRequestHeaders.CacheControl = [Net.Http.Headers.CacheControlHeaderValue]::new()
+    $client.DefaultRequestHeaders.CacheControl.NoCache = $true
     $client.MaxResponseContentBufferSize = $MaxBytes
     $client.Timeout = [TimeSpan]::FromSeconds($Timeout)
     try {
@@ -99,9 +119,19 @@ function Receive-GRFile([string]$Uri, [string]$Path, [int]$MaxBytes, [int]$Timeo
     } finally { $client.Dispose() }
 }
 
-function Expand-GRRelease($Manifest, [string]$Zip, [string]$Stage) {
+function Receive-GRUpdateFile([string]$Uri, [string]$Path, [int]$MaxBytes, [int]$Timeout) {
+    try { Receive-GRFile $Uri $Path $MaxBytes $Timeout }
+    catch {
+        Write-GRUpdateLog 'Download interrupted. Retrying once.'
+        Start-Sleep -Milliseconds 400
+        Receive-GRFile $Uri $Path $MaxBytes $Timeout
+    }
+}
+
+function Expand-GRRelease($Manifest, [string]$Zip, [string]$Stage, [switch]$Compact) {
     $ErrorActionPreference = 'Stop'
-    if (-not (Test-GRReleaseSignature $Manifest)) { throw 'Invalid release signature.' }
+    if (-not (Test-GRReleaseSignature $Manifest -Compact:$Compact)) { throw 'Invalid release signature.' }
+    if ($Compact -and (Get-GRAssetDigest $PSScriptRoot) -cne $Manifest.assets) { throw 'Bundled artwork has changed.' }
     if ((Get-Item -LiteralPath $Zip).Length -ne $Manifest.size -or
         (Get-FileHash -LiteralPath $Zip -Algorithm SHA256).Hash -cne $Manifest.sha256) { throw 'Download failed verification.' }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -124,6 +154,7 @@ function Expand-GRRelease($Manifest, [string]$Zip, [string]$Stage) {
         }
     } finally { $archive.Dispose() }
     foreach ($file in Get-GRPackageFiles $PSScriptRoot) {
+        if ($Compact -and $file -match '^(Icons|Themes)\\') { continue }
         if ($file -notin $files) { throw "Missing $file in release." }
     }
     if ([IO.File]::ReadAllText((Join-Path $Stage VERSION)).Trim() -cne $Manifest.version) { throw 'Incorrect release version.' }
@@ -173,8 +204,9 @@ function Install-GRFiles([string]$Source, [string]$Destination, [string[]]$Files
     }
 }
 
-function Invoke-GRUpdate([switch]$Quiet, [switch]$SkipIfBusy) {
+function Invoke-GRUpdate([switch]$Quiet, [switch]$SkipIfBusy, [ref]$Failed) {
     $ErrorActionPreference = 'Stop'
+    if ($Failed) { $Failed.Value = $false }
     $lock = $null; $stage = $null; $notice = $null
     try {
         try {
@@ -187,7 +219,7 @@ function Invoke-GRUpdate([switch]$Quiet, [switch]$SkipIfBusy) {
             return $false
         }
         $version = [version][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim()
-        $metadata = Receive-GRFile "$script:Releases/latest/download/update.json" '' 16384 4 | ConvertFrom-Json
+        $metadata = Receive-GRUpdateFile "$script:Releases/latest/download/update.json" '' 16384 6 | ConvertFrom-Json
         if (-not (Test-GRReleaseSignature $metadata)) { throw 'Untrusted release signature.' }
         if ([version]$metadata.version -le $version) { Write-GRUpdateLog "Up to date (v$version)."; return $false }
         $temp = [IO.Path]::GetTempPath()
@@ -203,13 +235,33 @@ function Invoke-GRUpdate([switch]$Quiet, [switch]$SkipIfBusy) {
                 $notice.ShowBalloonTip(5000, 'PC Tuner', "Updating to v$($metadata.version). PC Tuner will open automatically.", 'Info')
             } catch { }
         }
-        Receive-GRFile "$script:Releases/download/v$($metadata.version)/PC-Tuner-portable.zip" $zip $metadata.size 180
-        $files = @(Expand-GRRelease $metadata $zip $stage)
-        Install-GRFiles $stage $PSScriptRoot $files
+        $base = "$script:Releases/download/v$($metadata.version)"
+        $files = @()
+        $small = $metadata.compact
+        if ($small -and $small.version -ceq $metadata.version) {
+            try {
+                if (-not (Test-GRReleaseSignature $small -Compact)) { throw 'Invalid compact signature.' }
+                $source = [IO.Directory]::CreateDirectory((Join-Path $stage 'compact')).FullName
+                $patch = Join-Path $stage 'PC-Tuner-update.zip'
+                Receive-GRUpdateFile "$base/PC-Tuner-update.pkg" $patch $small.size 45
+                $files = @(Expand-GRRelease $small $patch $source -Compact)
+                Write-GRUpdateLog 'Verified compact update. Reusing local artwork.'
+            } catch {
+                $files = @()
+                Write-GRUpdateLog "Using full update. $($_.Exception.GetBaseException().Message)"
+            }
+        }
+        if (-not $files.Count) {
+            $source = [IO.Directory]::CreateDirectory((Join-Path $stage 'full')).FullName
+            Receive-GRUpdateFile "$base/PC-Tuner-portable.zip" $zip $metadata.size 600
+            $files = @(Expand-GRRelease $metadata $zip $source)
+        }
+        Install-GRFiles $source $PSScriptRoot $files
         Write-GRUpdateLog "Installed v$($metadata.version)."
         return $true
     } catch {
-        Write-GRUpdateLog "Using local version. $($_.Exception.Message)"
+        if ($Failed) { $Failed.Value = $true }
+        Write-GRUpdateLog "Using local version. $($_.Exception.GetBaseException().Message)"
         return $false
     } finally {
         if ($notice) { $notice.Dispose() }

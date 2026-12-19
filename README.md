@@ -38,7 +38,7 @@ Windows may display thumbnails or app-provided icons instead of extension icons.
 
 ## Updates and privacy
 
-PC Tuner checks the latest public GitHub release on launch. It verifies the release signature and ZIP digest before replacing application files. A failed check leaves the installed version available. The readout runs separately at sign-in without a network check.
+Open the desktop shortcut once. PC Tuner checks GitHub before its window opens and applies updates automatically. It verifies the release signature and ZIP digest before replacing application files. Starting with 1.0.6, it reuses verified artwork and falls back to a full download if needed. An interrupted download retries once. A failed update leaves the installed version available and shows a notice in the title bar. See the Log tab for details. The readout runs separately at sign-in without a network check.
 
 Raw logs, hardware readings, screenshots, journals and backup files remain local. The public [changelog](CHANGELOG.md) and [verification log](docs/release-log.md) describe releases. PC Tuner sends no diagnostic uploads. Driver and update checks contact the relevant providers.
 

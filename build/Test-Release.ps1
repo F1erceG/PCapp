@@ -43,9 +43,21 @@ try {
     & $um {
         param($metadataPath, $zipPath)
         $script:testMeta = $metadataPath; $script:testZip = $zipPath
+        $script:testCompact = Join-Path (Split-Path $zipPath) 'PC-Tuner-update.pkg'
+        $script:checks = 0; $script:full = 0; $script:small = 0
         function script:Receive-GRFile($uri,$path,$maxBytes,$timeout) {
-            if ($path) { [IO.File]::Copy($script:testZip,$path) }
-            else { [IO.File]::ReadAllText($script:testMeta) }
+            if (-not $path) {
+                $script:checks++
+                if ($script:checks -eq 1) { throw 'Transient connection failure' }
+                return [IO.File]::ReadAllText($script:testMeta)
+            }
+            if ($uri -like '*/PC-Tuner-update.pkg') {
+                $script:small++
+                [IO.File]::Copy($script:testCompact,$path)
+            } else {
+                $script:full++
+                [IO.File]::Copy($script:testZip,$path)
+            }
         }
     } $Metadata $Zip
     $busy = [IO.File]::Open((Join-Path $installed '.pc-update.lock'),'OpenOrCreate','ReadWrite','None')
@@ -55,6 +67,17 @@ try {
     } finally { $busy.Dispose() }
     if (-not (Invoke-GRUpdate -Quiet)) { throw (Get-Content (Join-Path $installed 'Logs\*.log') -Tail 1) }
     Assert-Release ([IO.File]::ReadAllText($app) -ne 'outdated' -and [IO.File]::ReadAllText($versionPath).Trim() -eq $meta.version) 'Update did not install.'
+    Assert-Release (& $um { $script:checks -eq 2 -and $script:small -eq 1 -and $script:full -eq 0 }) 'Retry or compact update failed.'
+    $wrong = [IO.File]::ReadAllText($Metadata) | ConvertFrom-Json
+    $wrong.compact.assets = '0' * 64
+    Assert-Release (-not (& $um { param($m) Test-GRReleaseSignature $m -Compact } $wrong.compact)) 'Altered asset list accepted.'
+    $art = Join-Path $installed 'Themes\Stealth\preview.png'
+    $originalArt = (Get-FileHash -LiteralPath $art).Hash
+    [IO.File]::WriteAllText($art,'corrupt')
+    [IO.File]::WriteAllText($versionPath,'0.0.1')
+    Assert-Release (Invoke-GRUpdate -Quiet) 'Full update fallback failed.'
+    Assert-Release ((Get-FileHash -LiteralPath $art).Hash -eq $originalArt -and (& $um { $script:full -eq 1 })) 'Missing artwork was not repaired.'
+    Write-Host 'Verified automatic retry, compact update, signed asset checks and full fallback.'
     Assert-Release (-not (Invoke-GRUpdate -Quiet)) 'Duplicate update attempted.'
     Assert-Release ([IO.File]::ReadAllText($protected) -eq 'original' -and [IO.File]::ReadAllText($current) -eq '{"Name":"Vesper"}') 'Lost local state.'
     $before = [IO.File]::ReadAllText($app)
@@ -89,7 +112,8 @@ try {
     } finally { $locked.Dispose() }
     [IO.File]::WriteAllText($app,$before)
     & $um { function script:Receive-GRFile { throw 'Offline' } }
-    Assert-Release (-not (Invoke-GRUpdate -Quiet)) 'Offline launch could not continue.'
+    $offline = $false
+    Assert-Release (-not (Invoke-GRUpdate -Quiet -Failed ([ref]$offline)) -and $offline) 'Offline status missing.'
     Write-Host "Verified $($files.Count) package entries, signatures, installer, reinstallation, updater, offline startup and rollback."
 } finally {
     if ([IO.Path]::GetDirectoryName($stage) -eq $parent -and [IO.Path]::GetFileName($stage) -like 'PC-Tuner-Test-*' -and [IO.Directory]::Exists($stage)) {
