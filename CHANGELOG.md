@@ -1,5 +1,10 @@
 # Release history
 
+## v1.0.7 (2026-12-19)
+
+- Maximized Discord follows the same taskbar rules as other desktop apps. The active window fits below a top taskbar or above a bottom taskbar, even when Windows still reserves the opposite edge.
+- Fullscreen videos, borderless fullscreen apps and fullscreen games cover the taskbar on their own display. Taskbar position and transparency stay unchanged.
+
 ## v1.0.6 (2026-12-19)
 
 - PC Tuner retries interrupted downloads and checks for fresh release information each time you open it. If the update fails, the title bar points to the Log tab.

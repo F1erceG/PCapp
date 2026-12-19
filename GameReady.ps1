@@ -288,8 +288,8 @@ Import-Module (Join-Path $here 'GameReady.Core.psm1') -Force -DisableNameCheckin
           <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Name="ThemeStatus" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="Current theme: ..."/>
             <Button Name="ThemeDefaultBtn" Content="Windows default (undo themes)" Margin="20,0,0,0" Padding="12,4"/>
-            <CheckBox Name="FullscreenChk" Content="Hide taskbar for fullscreen apps and Discord" Margin="16,0,0,0" VerticalAlignment="Center"
-              ToolTip="Hides the taskbar on the matching display for fullscreen apps and focused, maximized Discord. Other maximized apps and taskbar transparency stay unchanged."/>
+            <CheckBox Name="FullscreenChk" Content="Hide taskbar in fullscreen" Margin="16,0,0,0" VerticalAlignment="Center"
+              ToolTip="Keeps regular apps clear of the taskbar on each display. Fullscreen video, borderless fullscreen apps and fullscreen games cover the taskbar."/>
             <CheckBox Name="YouTubeChk" Content="Auto-skip YouTube ads in Firefox" Margin="16,0,0,0" VerticalAlignment="Center"
               ToolTip="Press Skip as soon as it appears in the selected tab of a visible Firefox window. Ads without Skip play normally. Runs at sign-in while enabled. No extension or playback speed changes."/>
           </WrapPanel>

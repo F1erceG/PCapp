@@ -15,10 +15,10 @@ Terminal colors and desktop readout. Explorer restarts when applying a full
 theme. Save any open file operations first. Windows default restores saved
 theme settings.
 
-Hide taskbar for fullscreen apps and Discord is on by default. It works per
-screen for fullscreen apps and focused, maximized Discord. Turn it off in
-Themes to stop the helper and remove its sign-in task. All themes arrange
-desktop icon groups from left to right.
+Hide taskbar in fullscreen is on by default. Desktop apps fit around the
+taskbar. Fullscreen videos, games and borderless fullscreen apps cover it.
+Turn it off in Themes to stop the helper and remove its sign-in task.
+All themes arrange desktop icon groups from left to right.
 
 Auto-skip YouTube ads in Firefox is optional on each PC. Turn it on in Themes
 to press Skip when available in the selected tab of a visible Firefox window.

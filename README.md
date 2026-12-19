@@ -16,7 +16,7 @@ Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a deskt
 
 **Auto-skip YouTube ads in Firefox** is optional on each PC. The helper uses Windows accessibility controls to press Skip on a YouTube watch or live page in the selected tab of a visible Firefox window. It checks the page address and player locally and saves no browsing history. It leaves sound and speed alone. Ads without an available Skip button play through. Turn it off here to stop the helper and remove its sign-in task.
 
-**Hide taskbar for fullscreen apps and Discord** works per display, including browser F11 mode. While maximized Discord has focus, it temporarily fills the display. Other maximized apps keep their taskbar. The helper defaults to on, runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
+**Hide taskbar in fullscreen** works per display. Maximized desktop apps, including Discord, fit below a top taskbar or above a bottom taskbar. Fullscreen videos, borderless fullscreen apps and fullscreen games can cover it. The helper defaults to on, runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
 
 ![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)
 

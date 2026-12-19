@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.7
+
+Simulated window tests cover top and bottom taskbars, stale work areas, maximized Discord, ordinary desktop apps, user dragging, fullscreen playback, borderless games and taskbar restoration on two displays.
+
 ## PC Tuner 1.0.6
 
 Release tests simulate an interrupted first request, a compact update with unchanged artwork, a tampered asset digest, a full repair for damaged artwork and a failed offline check.
