@@ -116,6 +116,8 @@ $ui.UndoDownloadsBtn.Add_Click({
     if (Confirm-GR 'Return the last automatically sorted batch to Downloads? Changed files and name conflicts stay in place.') { Start-GRDownloadsChange $true }
 })
 if (-not $selfTest -and $isAdmin) {
+    try { Repair-GRDesktopAlignment }
+    catch { Write-GRLog "Desktop alignment skipped: $_" | Out-Null }
     try { Sync-GRDownloadWatcher }
     catch { Write-GRLog "Downloads watcher unavailable: $_" | Out-Null }
 }

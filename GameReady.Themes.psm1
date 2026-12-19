@@ -58,8 +58,8 @@ $script:Themes = [ordered]@{
         Term = @{ name = 'GR Midnight'; background = '#07080F'; foreground = '#D5DAF0'; cursorColor = '#5B7CFA'; selectionBackground = '#1E2650'
             black = '#07080F'; red = '#E0697A'; green = '#7CC4A0'; yellow = '#D8C07A'; blue = '#5B7CFA'; purple = '#9D7CF5'; cyan = '#62B6D9'; white = '#D5DAF0'
             brightBlack = '#3A3F5C'; brightRed = '#F08596'; brightGreen = '#98D9B8'; brightYellow = '#E8D394'; brightBlue = '#7F9BFF'; brightPurple = '#B59BFF'; brightCyan = '#84CCEA'; brightWhite = '#F2F4FC' } }
-    'Stealth'  = @{ Desc = 'Graphite contour lines with desktop icons on the right.'
-        Accent = '#6B7280'; TaskbarAl = 1; Align = 'Right'; Palette = 'Stealth'
+    'Stealth'  = @{ Desc = 'Graphite contour lines and muted silver icons.'
+        Accent = '#6B7280'; TaskbarAl = 1; Align = 'Left'; Palette = 'Stealth'
         Term = @{ name = 'GR Stealth'; background = '#0A0B0D'; foreground = '#C5CBD3'; cursorColor = '#8A96A3'; selectionBackground = '#2A3038'
             black = '#0A0B0D'; red = '#B05A5A'; green = '#7FA37F'; yellow = '#B8B08A'; blue = '#6F8AA6'; purple = '#8F7FA6'; cyan = '#7FA0A6'; white = '#C5CBD3'
             brightBlack = '#3A4048'; brightRed = '#C97A7A'; brightGreen = '#9CC29C'; brightYellow = '#D1C9A1'; brightBlue = '#8FA8C2'; brightPurple = '#AC9CC2'; brightCyan = '#9CBEC2'; brightWhite = '#EEF1F4' } }
@@ -72,7 +72,7 @@ function Get-GRThemeList {
     }
 }
 function Get-GRCurrentTheme { if (Test-Path $script:CurrentFile) { (Get-Content $script:CurrentFile -Raw | ConvertFrom-Json).Name } else { 'Windows default' } }
-function Get-GRThemeAlign { if (Test-Path $script:CurrentFile) { (Get-Content $script:CurrentFile -Raw | ConvertFrom-Json).Align } else { 'Left' } }
+function Get-GRThemeAlign { 'Left' }
 
 # ---------------------------------------------------------------- wallpaper per screen
 Add-Type -TypeDefinition @'
@@ -95,18 +95,54 @@ public static class GRWall {
     static IDesktopWallpaper W() { return (IDesktopWallpaper)new DesktopWallpaperClass(); }
     // "monitorId|width|height|currentWallpaper" per screen
     public static string[] Screens() {
-        IDesktopWallpaper w = W(); uint n = w.GetMonitorDevicePathCount(); string[] r = new string[n];
-        for (uint i = 0; i < n; i++) { string id = w.GetMonitorDevicePathAt(i); RECT rc = w.GetMonitorRECT(id); string cur = "";
-            try { cur = w.GetWallpaper(id); } catch { }
-            r[i] = id + "|" + (rc.R - rc.L) + "|" + (rc.B - rc.T) + "|" + cur; }
-        return r;
+        var result = new System.Collections.Generic.List<string>();
+        for (int attempt=0; attempt<3; attempt++) {
+            if (attempt>0) System.Threading.Thread.Sleep(150);
+            result.Clear();
+            try {
+                IDesktopWallpaper w = W();
+                uint n = w.GetMonitorDevicePathCount();
+                bool retry = false;
+                for (uint i=0; i<n; i++) {
+                    try {
+                        string id = w.GetMonitorDevicePathAt(i);
+                        if (String.IsNullOrEmpty(id)) continue;
+                        RECT rc = w.GetMonitorRECT(id);
+                        if (rc.R<=rc.L || rc.B<=rc.T) continue;
+                        result.Add(id + "|" + (rc.R-rc.L) + "|" + (rc.B-rc.T) + "|" + w.GetWallpaper(id));
+                    } catch (COMException) { retry = true; }
+                }
+                if (!retry && result.Count>0) break;
+            } catch (COMException) { }
+        }
+        return result.ToArray();
     }
-    public static void Set(string monitorId, string path) { IDesktopWallpaper w = W(); w.SetPosition(4 /*Fill*/); w.SetWallpaper(monitorId, path); }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern bool SystemParametersInfo(uint action,uint param,string value,uint flags);
+    public static void Set(string monitorId, string path) {
+        if (String.IsNullOrEmpty(monitorId)) {
+            if (!SystemParametersInfo(20,0,path,3)) throw new System.ComponentModel.Win32Exception();
+            return;
+        }
+        IDesktopWallpaper w = W(); w.SetPosition(4 /*Fill*/); w.SetWallpaper(monitorId, path);
+    }
     public static void SetColor(uint bgr) { W().SetBackgroundColor(bgr); }
 }
 '@
 
-function Get-GRScreens { foreach ($s in [GRWall]::Screens()) { $p = $s -split '\|', 4; [pscustomobject]@{ Id = $p[0]; W = [int]$p[1]; H = [int]$p[2]; Wallpaper = $p[3] } } }
+function Get-GRScreens([string[]]$screens = [GRWall]::Screens()) {
+    if (-not $screens) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $wallpaper = (Get-ItemProperty -LiteralPath 'HKCU:\Control Panel\Desktop' -ErrorAction Stop).WallPaper
+        Write-GRLog 'THEME per-display wallpaper unavailable. Using the Windows desktop wallpaper setting.' | Out-Null
+        return [pscustomobject]@{ Id = ''; W = $bounds.Width; H = $bounds.Height; Wallpaper = $wallpaper }
+    }
+    foreach ($s in $screens) {
+        $p = $s -split '\|', 4
+        [pscustomobject]@{ Id = $p[0]; W = [int]$p[1]; H = [int]$p[2]; Wallpaper = $p[3] }
+    }
+}
 
 function Set-GRThemeWallpapers([string]$Name) {
     $files = @(Get-ChildItem (Join-Path $script:ThemeDir $Name) -Filter 'wall_*.png' | ForEach-Object {
@@ -431,7 +467,15 @@ function Set-GRLiveReadout([bool]$On) {
 
 # ---------------------------------------------------------------- backup / apply / restore
 function Save-GRThemeBackup {
-    if (Test-Path $script:BackupFile) { return }
+    if (Test-Path $script:BackupFile) {
+        # Older builds could save an empty display list after a COM failure.
+        $prior = Get-Content -LiteralPath $script:BackupFile -Raw | ConvertFrom-Json -ErrorAction Stop
+        if ($prior -and $prior.PSObject.Properties['Screens'] -and -not $prior.Screens) {
+            $prior.Screens = @(Get-GRScreens | ForEach-Object { @{ Id = $_.Id; Wallpaper = $_.Wallpaper } })
+            $prior | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:BackupFile -Encoding UTF8
+        }
+        return
+    }
     $g = { param($k, $v) (Get-ItemProperty $k -ErrorAction SilentlyContinue).$v }
     $palette = & $g 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent' AccentPalette
     $b = [ordered]@{

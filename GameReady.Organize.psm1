@@ -207,11 +207,25 @@ function Add-GRAIShortcuts {
     $added
 }
 
+function Repair-GRDesktopAlignment {
+    # Migrate the previous Stealth layout once, without touching shortcuts or files on the desktop.
+    $path = Join-Path $PSScriptRoot 'Themes\current.json'
+    if (-not [IO.File]::Exists($path)) { return }
+    $original = [IO.File]::ReadAllText($path)
+    $theme = $original | ConvertFrom-Json -ErrorAction Stop
+    if ($theme.Name -ne 'Stealth' -or $theme.Align -ne 'Right') { return }
+    $count = Set-GRDesktopLayout -GroupOf { param($name) Get-GRDesktopGroup $name } -Align Left
+    if ($count -gt 0 -and [IO.File]::ReadAllText($path) -ceq $original) {
+        $theme.Align = 'Left'
+        $theme | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $path -Encoding UTF8
+        Write-GRLog "DESKTOP aligned $count icons from the left" | Out-Null
+    }
+}
+
 function Invoke-GRDesktopArrange {
-    # Lines the Desktop icons up in groups: launchers | games | PC tools | apps | AI | dev | system | other (side follows the theme).
+    # Start on the left even when an older theme saved right alignment.
     # -Style List gives one vertical A-Z list with wider spacing instead.
     param([string]$Align, [ValidateSet('List', 'Groups')][string]$Style = 'Groups')
-    if (-not $Align) { $cf = Join-Path $PSScriptRoot 'Themes\current.json'; $Align = if (Test-Path $cf) { (Get-Content $cf -Raw | ConvertFrom-Json).Align } else { 'Left' } }
     if ($Align -notin 'Left', 'Center', 'Right') { $Align = 'Left' }
     try { if (Add-GRAIShortcuts) { Start-Sleep -Milliseconds 800 } } catch { Write-GRLog "DESKTOP AI shortcuts error: $($_.Exception.Message)" | Out-Null }
     for ($try = 0; $try -lt 20; $try++) { try { [void][GRDesk]::Info(); break } catch { Start-Sleep -Milliseconds 500 } }   # Explorer may still be starting

@@ -11,7 +11,7 @@ function Slice([string]$From,[string]$To) {
     $source.Substring($a,$b-$a)
 }
 $test=(Slice 'using System;' '[DllImport').Replace('internal static class FullscreenTaskbar','public static class FullscreenFixture')
-$test+=Slice 'static readonly HashSet<string> Media' 'static string Image('
+$test+=Slice 'static readonly HashSet<string> ShellApps' 'static string Image('
 $test+=Slice 'static bool IsBar(' 'static readonly WinEvent Callback'
 $test+=@'
     sealed class Window {
@@ -50,6 +50,11 @@ $test+=@'
     static UIntPtr SHAppBarMessage(uint msg,ref AppBarData data){return (UIntPtr)(autoHide?1u:0u);}
     static void WatchWindows(HashSet<uint> watch,HashSet<IntPtr> windows){}
     static bool SetWindowPos(IntPtr w,IntPtr after,int x,int y,int width,int height,uint flags) {
+        if(flags==FrameFlags && after==IntPtr.Zero && Discord.Contains(W(w).App) && IsZoomed(w)) {
+            W(w).Frame=new Rect(x,y,x+width,y+height);
+            ops.Add("resize:"+w.ToString());
+            return true;
+        }
         if((flags & 0x13)!=0x13 || (flags & 0xC0)!=0 || !IsBar(Class(w)))throw new Exception("Invalid stacking operation");
         ops.Add(w.ToString()+":"+after.ToString());
         if(after==(IntPtr)(-1))W(w).Style|=8;else W(w).Style&=~8;
@@ -68,7 +73,7 @@ $test+=@'
         Add(5,2,"work","Window",new Rect(80,90,1000,700),0);
         Add(6,1,"explorer","WorkerW",left,0);
         Add(7,2,"StartMenuExperienceHost","Windows.UI.Core.CoreWindow",right,0);
-        active=5;
+        active=3;
         order=new int[]{1,2,5,6,3,4};
         Refresh();Expect("two displays, focus elsewhere","1:3,2:4");
         order=new int[]{5,6,3,4,1,2};
@@ -81,7 +86,9 @@ $test+=@'
         order=new int[]{1,2,5,3,4};
         Refresh();Expect("cloaked player","");
         wins[4].Cloak=0;wins[4].App="unrelated";
-        Refresh();Expect("other fullscreen app","");
+        Refresh();Expect("other fullscreen app","2:4");
+        active=5;Refresh();Expect("foreground window restores its bar","2:-1");
+        active=3;
         wins[4].App="vlc";wins[5].Frame=rightWork;
         Refresh();Expect("maximized app in front","");
         wins[5].Shown=false;
@@ -90,6 +97,24 @@ $test+=@'
         active=7;Refresh();Expect("open Start","2:-1");
         active=4;Refresh();Expect("back to video","2:4");
         RestoreExcept(null);Expect("disable during playback","2:-1");
+        wins[4].App="DiScOrD";wins[4].Frame=rightWork;
+        active=4;Refresh();Expect("unmaximized Discord","");
+        wins[4].Maximized=true;
+        Refresh();Expect("maximized Discord","resize:4,2:4");
+        if(!Covers(wins[4].Frame,right))throw new Exception("Discord did not cover taskbar");
+        order=new int[]{1,3,4,2};
+        Refresh();Expect("stable Discord","");
+        active=3;Refresh();Expect("Discord loses focus","resize:4,2:-1");
+        if(!Covers(wins[4].Frame,rightWork))throw new Exception("Discord size not restored");
+        order=new int[]{1,2,3,4};active=4;
+        wins[4].App="DiscordPTB";Refresh();Expect("Discord PTB","resize:4,2:4");
+        wins[4].Maximized=false;wins[4].Frame=new Rect(20,20,900,700);
+        Refresh();Expect("leave user restore bounds untouched","2:-1");
+        wins[4].Frame=right;wins[4].Style=0x20;
+        Refresh();Expect("click through overlay","");
+        wins[4].Style=0;wins[4].App="ShellExperienceHost";
+        Refresh();Expect("shell overlay","");
+        wins[4].App="Game";active=3;
         wins[4].Shown=false;
         Refresh();Expect("player closed","");
         wins[4].Shown=true;order=new int[]{1,3,4,2};
@@ -103,7 +128,7 @@ $test+=@'
 if ($test.Contains('DllImport') -or $test.Contains('OpenProcess(')) { throw 'Real window API in simulation' }
 Add-Type -TypeDefinition $test
 [FullscreenFixture]::Run()
-'PASS fullscreen detection, independent displays, restoration, shell controls and exclusions'
+'PASS fullscreen apps, maximized Discord, independent displays, restoration, shell controls and exclusions'
 
 # Verify the shipped worker builds, activation is idempotent and opting out
 # persists. All scheduled task calls and process signals use private fixtures.
@@ -130,8 +155,14 @@ try {
             $script:Count++
         }
         function Unregister-ScheduledTask { $script:Task=$null }
-        function Start-ScheduledTask { $script:Ready=$true; $script:Task.State='Running' }
+        $script:Starts=0
+        function Start-ScheduledTask {
+            $script:Starts++
+            if ($script:Starts -eq 1) { return } # simulate the scheduler ignoring a start during handoff
+            $script:Ready=$true; $script:Task.State='Running'
+        }
         if (-not (Sync-GRFullscreen).Running -or -not (Sync-GRFullscreen).Current -or $script:Count -ne 1) {throw 'Automatic setup failed'}
+        if ($script:Starts -ne 2) {throw 'Expected one retry after a missed start'}
         if ((Set-GRFullscreen $false).Running -or $script:Task -or (Sync-GRFullscreen).Enabled) {throw 'Opt-out ignored'}
         if (-not (Set-GRFullscreen $true).Running -or $script:Count -ne 2) {throw 'Re-enable failed'}
     } $temp

@@ -39,7 +39,11 @@ function Stop-GRHelperProgram {
     $stop=[Threading.EventWaitHandle]::OpenExisting($script:Channel+'-stop')
     try { [void]$stop.Set() } finally { $stop.Dispose() }
     for ($i=0;$i -lt 100;$i++) {
-        if (-not (Test-GRHelperReady)) { return }
+        # A reset event can still be open. The next helper needs to create it.
+        try {
+            $existing=[Threading.EventWaitHandle]::OpenExisting($script:Channel+'-ready')
+            $existing.Dispose()
+        } catch [Threading.WaitHandleCannotBeOpenedException] { return }
         Start-Sleep -Milliseconds 50
     }
     throw "The $script:HelperName helper did not exit."
@@ -81,6 +85,10 @@ function Set-GRHelper([bool]$On) {
             if ($changed -or $task.State -ne 'Running') { Start-ScheduledTask -TaskName $script:TaskName }
             for ($i=0;$i -lt 100;$i++) {
                 if (Test-GRHelperReady) { break }
+                # IgnoreNew can drop the start request while the previous task finishes.
+                if ($i -eq 12 -and (Get-ScheduledTask -TaskName $script:TaskName).State -eq 'Ready') {
+                    Start-ScheduledTask -TaskName $script:TaskName
+                }
                 Start-Sleep -Milliseconds 80
             }
             if (-not (Test-GRHelperReady)) { throw "$script:HelperName helper did not start." }

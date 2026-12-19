@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.5
+
+The menu test passed 325 checks across 51 controls. Simulated windows covered fullscreen apps, maximized Discord, changing focus, multiple monitors and taskbar restoration. The release checks cover duplicate launches during updates, wallpaper fallback, left alignment in all nine themes and shared transparency.
+
 ## PC Tuner 1.0.4
 
 The menu test passed 325 checks across 51 controls. YouTube tests covered watch-page addresses, unrelated sites, ad and button classes, retry limits and opt-in behavior. A separate Firefox profile exercised simulated ads with hidden, disabled and lookalike buttons. Verified the standard-user sign-in task and player detection on a live YouTube page. The signed package passed installation, upgrade, offline startup, rollback, Explorer and fullscreen checks.

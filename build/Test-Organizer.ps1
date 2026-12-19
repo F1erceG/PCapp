@@ -27,6 +27,22 @@ try {
         function script:Invoke-GRDesktopArrange { }
     } $profilePath $docs $drive
     function Assert-GRTest($test,$msg){ if(-not $test){ throw $msg }; Write-Host "PASS $msg" }
+    $layout = Join-Path $code 'Themes\current.json'
+    [IO.File]::WriteAllText($layout,'{"Name":"Stealth","Align":"Right","Palette":"Stealth"}')
+    & $module {
+        $script:layouts = 0
+        function script:Set-GRDesktopLayout($GroupOf,$Align) {
+            if ($Align -ne 'Left') { throw 'Incorrect alignment' }
+            $script:layouts++
+            29
+        }
+        Repair-GRDesktopAlignment
+        Repair-GRDesktopAlignment
+        if ($script:layouts -ne 1) { throw 'Expected a single alignment change' }
+    }
+    $saved = Get-Content -LiteralPath $layout -Raw | ConvertFrom-Json
+    Assert-GRTest ($saved.Align -eq 'Left' -and $saved.Palette -eq 'Stealth') 'Migrate right-aligned Stealth once'
+    Remove-Item -LiteralPath $layout
     [IO.File]::WriteAllText("$docs\desktop.ini","[.ShellClassInfo]`r`nLocalizedResourceName=Test`r`nInfoTip=@%SystemRoot%\system32\shell32.dll,-12690`r`nIconResource=%SystemRoot%\system32\imageres.dll,-112`r`n")
     $hash=(Get-FileHash "$docs\desktop.ini").Hash
     [IO.File]::WriteAllText("$docs\Custom\desktop.ini","[.ShellClassInfo]`r`nIconResource=C:\Windows\my own.ico,0`r`n")

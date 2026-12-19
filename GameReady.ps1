@@ -12,7 +12,8 @@ $selfTest = $env:GAMEREADY_SELFTEST -eq '1'   # opens the window briefly without
 if (-not $selfTest -and -not $Prepared) {
     Import-Module (Join-Path $here 'GameReady.Update.psm1') -DisableNameChecking
     try { Set-GRShortcut } catch { Write-Warning $_.Exception.Message }
-    $changed = Invoke-GRUpdate
+    $changed = Invoke-GRUpdate -SkipIfBusy
+    if ($null -eq $changed) { return }
     if ($isAdmin -and $changed) {
         Start-Process powershell.exe -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File "' + $PSCommandPath + '" -Prepared')
         return
@@ -283,8 +284,8 @@ Import-Module (Join-Path $here 'GameReady.Core.psm1') -Force -DisableNameCheckin
           <WrapPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
             <TextBlock Name="ThemeStatus" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="Current theme: ..."/>
             <Button Name="ThemeDefaultBtn" Content="Windows default (undo themes)" Margin="20,0,0,0" Padding="12,4"/>
-            <CheckBox Name="FullscreenChk" Content="Hide taskbar for fullscreen video" Margin="16,0,0,0" VerticalAlignment="Center"
-              ToolTip="Applies to fullscreen browser and player windows on each display. Runs at sign-in while enabled. Regular windows and taskbar transparency stay unchanged."/>
+            <CheckBox Name="FullscreenChk" Content="Hide taskbar for fullscreen apps and Discord" Margin="16,0,0,0" VerticalAlignment="Center"
+              ToolTip="Hides the taskbar on the matching display for fullscreen apps and focused, maximized Discord. Other maximized apps and taskbar transparency stay unchanged."/>
             <CheckBox Name="YouTubeChk" Content="Auto-skip YouTube ads in Firefox" Margin="16,0,0,0" VerticalAlignment="Center"
               ToolTip="Press Skip as soon as it appears in the selected tab of a visible Firefox window. Ads without Skip play normally. Runs at sign-in while enabled. No extension or playback speed changes."/>
           </WrapPanel>

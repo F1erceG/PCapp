@@ -54,7 +54,9 @@ function Get-GRBoostPlan {
     $plan = @()
     foreach ($pattern in $script:BoostServices.Keys) {
         foreach ($s in Get-Service -Name $pattern -ErrorAction Ignore) {
-            if ($s.Status -eq 'Running') { $plan += [pscustomobject]@{ Kind = 'Service'; Name = $s.Name; Display = $s.DisplayName; Why = $script:BoostServices[$pattern] } }
+            if ($s.Status -ne 'Running' -or -not $s.CanStop) { continue }
+            if ($s.DependentServices | Where-Object Status -ne 'Stopped') { continue }
+            $plan += [pscustomobject]@{ Kind = 'Service'; Name = $s.Name; Display = $s.DisplayName; Why = $script:BoostServices[$pattern] }
         }
     }
     $edgeHasWindow = [bool](Get-Process msedge -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 })

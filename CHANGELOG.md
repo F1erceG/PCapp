@@ -1,5 +1,12 @@
 # Release history
 
+## v1.0.5 (2026-12-19)
+
+- Hide the taskbar on the matching display for fullscreen apps and focused, maximized Discord. Other maximized apps keep their taskbar.
+- Arrange desktop icon groups from left to right with every theme. Existing right-aligned Stealth layouts move left once on launch.
+- Retry wallpaper detection when Windows cannot read a display. Use the Windows desktop wallpaper setting if no displays respond.
+- Skip a second launch while another copy is updating. Game Boost skips services that cannot stop or have active dependents.
+
 ## v1.0.4 (2026-12-18)
 
 - Added **Auto-skip YouTube ads in Firefox** under **Themes**. Enable it once per PC to press Skip when YouTube makes it available in a visible Firefox window.

@@ -173,11 +173,19 @@ function Install-GRFiles([string]$Source, [string]$Destination, [string[]]$Files
     }
 }
 
-function Invoke-GRUpdate([switch]$Quiet) {
+function Invoke-GRUpdate([switch]$Quiet, [switch]$SkipIfBusy) {
     $ErrorActionPreference = 'Stop'
     $lock = $null; $stage = $null; $notice = $null
     try {
-        $lock = [IO.File]::Open((Join-Path $PSScriptRoot '.pc-update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        try {
+            $lock = [IO.File]::Open((Join-Path $PSScriptRoot '.pc-update.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            if ($cause -isnot [IO.IOException] -or ($cause.HResult -band 0xffff) -notin 32,33) { throw }
+            Write-GRUpdateLog 'Another launch is already checking for updates.'
+            if ($SkipIfBusy) { return $null }
+            return $false
+        }
         $version = [version][IO.File]::ReadAllText((Join-Path $PSScriptRoot 'VERSION')).Trim()
         $metadata = Receive-GRFile "$script:Releases/latest/download/update.json" '' 16384 4 | ConvertFrom-Json
         if (-not (Test-GRReleaseSignature $metadata)) { throw 'Untrusted release signature.' }

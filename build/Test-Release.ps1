@@ -48,6 +48,11 @@ try {
             else { [IO.File]::ReadAllText($script:testMeta) }
         }
     } $Metadata $Zip
+    $busy = [IO.File]::Open((Join-Path $installed '.pc-update.lock'),'OpenOrCreate','ReadWrite','None')
+    try {
+        Assert-Release ($null -eq (Invoke-GRUpdate -Quiet -SkipIfBusy)) 'Second launch ran during update.'
+        Assert-Release ([IO.File]::ReadAllText($app) -eq 'outdated') 'Busy updater changed files.'
+    } finally { $busy.Dispose() }
     if (-not (Invoke-GRUpdate -Quiet)) { throw (Get-Content (Join-Path $installed 'Logs\*.log') -Tail 1) }
     Assert-Release ([IO.File]::ReadAllText($app) -ne 'outdated' -and [IO.File]::ReadAllText($versionPath).Trim() -eq $meta.version) 'Update did not install.'
     Assert-Release (-not (Invoke-GRUpdate -Quiet)) 'Duplicate update attempted.'
@@ -62,6 +67,13 @@ try {
         function Update-GRShellIcons { }
         if ((Set-GRExplorerLook) -notmatch 'File types 49' -or (Set-GRExplorerLook -Restore) -notmatch 'Explorer views 5') { throw 'Explorer integration failed.' }
         if ($script:Themes.Count -ne 9 -or @($script:Themes.Values | Where-Object { $_.ContainsKey('Taskbar') }).Count) { throw 'Unexpected per-theme glass override.' }
+        if (@($script:Themes.Values | Where-Object { $_.Align -ne 'Left' }).Count) { throw 'Desktop icons must start on the left.' }
+        function Get-ItemProperty { [pscustomobject]@{ Wallpaper = 'original.png' } }
+        function Write-GRLog {}
+        $fallback = Get-GRScreens -screens @()
+        if ($fallback.Id -or $fallback.W -le 0 -or $fallback.H -le 0 -or $fallback.Wallpaper -ne 'original.png') { throw 'Wallpaper fallback failed.' }
+        $dual = @(Get-GRScreens -screens @('first|1920|1080|a.png','second|2560|1600|b.png'))
+        if ($dual.Count -ne 2 -or $dual[1].W -ne 2560 -or $dual[0].Wallpaper -ne 'a.png') { throw 'Per-display wallpaper parsing failed.' }
         if ($script:WhMods['windows-11-taskbar-styler'] -ne 'SimplyTransparent' -or
             $script:WhMods['windows-11-start-menu-styler'] -ne 'TranslucentStartMenu' -or
             $script:WhMods['windows-11-notification-center-styler'] -ne 'TranslucentShell' -or

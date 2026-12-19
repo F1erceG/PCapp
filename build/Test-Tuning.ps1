@@ -92,6 +92,15 @@ try {
         Assert-Check ($stopFailure -and [IO.File]::ReadAllText($script:TSIni) -ceq $ini) 'Failed stop must leave the CPU config untouched'
     } $stage
     & $boost {
+        function Get-Service($Name) {
+            if ($Name -in 'WSearch','DiagTrack','Spooler') {
+                [pscustomobject]@{ Name=$Name; Status='Running'; CanStop=($Name -ne 'WSearch')
+                    DependentServices=if ($Name -eq 'Spooler') { [pscustomobject]@{Status='Running'} } }
+            }
+        }
+        function Get-Process {}
+        $planned = @(Get-GRBoostPlan)
+        Assert-Check ($planned.Count -eq 1 -and $planned[0].Name -eq 'DiagTrack') 'Skip busy services and running dependencies'
         function Get-ScheduledTask {}
         function Start-ScheduledTask { throw 'Unexpected task start' }
         function Get-Process { [pscustomobject]@{ MainWindowHandle=0 } }

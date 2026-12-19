@@ -16,11 +16,11 @@ Extract the ZIP and open **Install PC Tuner.cmd**. The installer creates a deskt
 
 **Auto-skip YouTube ads in Firefox** is optional on each PC. The helper uses Windows accessibility controls to press Skip on a YouTube watch or live page in the selected tab of a visible Firefox window. It checks the page address and player locally and saves no browsing history. It leaves sound and speed alone. Ads without an available Skip button play through. Turn it off here to stop the helper and remove its sign-in task.
 
-**Hide taskbar for fullscreen video** keeps the taskbar behind fullscreen windows in supported browsers and players, including Firefox, Chrome, Edge, Discord and VLC. Each display works independently. Fullscreen is detected from the window size, so browser F11 mode counts too. The setting defaults to on. The helper runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
+**Hide taskbar for fullscreen apps and Discord** works per display, including browser F11 mode. While maximized Discord has focus, it temporarily fills the display. Other maximized apps keep their taskbar. The helper defaults to on, runs at sign-in as a standard user and works when PC Tuner is closed. Uncheck the option to stop it and remove the sign-in task. Windows handles its own auto-hide mode.
 
 ![Vesper, Aurora, Outrun, Abyss and Solstice wallpapers](docs/themes.jpg)
 
-Choose a theme for the app, desktop, live system readout, Windows accents, Terminal, folders, file icons and Recycle Bin. Terminal, Obsidian, Midnight and Stealth are also included. Applying a full theme restarts Explorer, so finish any file transfers first.
+Choose a theme for the app, desktop, live system readout, Windows accents, Terminal, folders, file icons and Recycle Bin. Terminal, Obsidian, Midnight and Stealth are also included. Every theme places desktop icon groups from left to right. Applying a full theme restarts Explorer, so finish any file transfers first.
 
 Every theme uses the same transparency settings for the taskbar, Start, notifications, flyouts and File Explorer. These effects use [Windhawk](https://windhawk.net/). Enable Windows transparency effects and install the four Windows 11 Styler mods for Taskbar, Start Menu, Notification Center and File Explorer. Taskbar Dock Animation provides hover animation. The artwork and icon features work independently of Windhawk.
 

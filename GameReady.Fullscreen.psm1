@@ -69,12 +69,12 @@ internal static class FullscreenTaskbar {
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
     [DllImport("shell32.dll")] static extern UIntPtr SHAppBarMessage(uint msg,ref AppBarData data);
 
-    static readonly HashSet<string> Media = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        "firefox","waterfox","librewolf","floorp","zen","chrome","chromium","msedge","brave","opera","opera_gx",
-        "vivaldi","arc","browser","thorium","duckduckgo","iexplore","discord","discordcanary","discordptb",
-        "vlc","mpv","mpvnet","mpc-hc","mpc-hc64","mpc-be","mpc-be64","potplayermini","potplayermini64",
-        "wmplayer","Microsoft.Media.Player","MediaPlayer","Video.UI","Music.UI","ApplicationFrameHost",
-        "Netflix","PrimeVideo","Plex","Plex HTPC","JellyfinMediaPlayer","Kodi","SMPlayer","stremio","stremio-shell"
+    static readonly HashSet<string> ShellApps = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "StartMenuExperienceHost","SearchHost","SearchApp","ShellExperienceHost","ShellHost",
+        "Widgets","WidgetBoard","LockApp","TextInputHost","ScreenClippingHost","LogonUI"
+    };
+    static readonly HashSet<string> Discord = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "Discord","DiscordCanary","DiscordPTB","DiscordDevelopment"
     };
     static string Image(uint pid) {
         // Query the executable name only. No page titles, playback or browsing data.
@@ -96,20 +96,54 @@ internal static class FullscreenTaskbar {
             Math.Abs(window.L-display.L)<=1 && Math.Abs(window.T-display.T)<=1 &&
             Math.Abs(window.R-display.R)<=1 && Math.Abs(window.B-display.B)<=1;
     }
-    internal static bool IsPlayer(string app,Rect window,Rect display,bool maximizedWithFrame) {
-        return !maximizedWithFrame && Covers(window,display) && Media.Contains(app);
+    // Maximized Discord normally ends at the work area. Extend its outer frame
+    // by the missing strip while focused, leaving the normal restore bounds alone.
+    sealed class Expansion {
+        public IntPtr Window,Monitor;
+        public uint Owner;
+        public Rect Before,After,Work;
+    }
+    static Expansion expanded;
+    const uint FrameFlags=0x4000|0x0200|0x0010|0x0004; // async, no owner, focus or z-order changes
+    static bool Resize(IntPtr w,Rect r) {
+        return SetWindowPos(w,IntPtr.Zero,r.L,r.T,r.R-r.L,r.B-r.T,FrameFlags);
+    }
+    static bool ExtendDiscord(IntPtr w,IntPtr m,Rect frame,MonitorInfo mi) {
+        if(expanded!=null) return expanded.Window==w;
+        Rect raw;
+        if(!GetWindowRect(w,out raw)) return false;
+        var target=new Rect(raw.L+mi.Bounds.L-frame.L,raw.T+mi.Bounds.T-frame.T,
+                            raw.R+mi.Bounds.R-frame.R,raw.B+mi.Bounds.B-frame.B);
+        uint owner=Pid(w);
+        if(owner==0 || !Resize(w,target)) return false;
+        expanded=new Expansion{ Window=w,Monitor=m,Owner=owner,Before=raw,After=target,Work=mi.Work };
+        return true;
+    }
+    static void RestoreDiscord(IntPtr focus) {
+        var e=expanded;
+        if(e==null) return;
+        var mi=new MonitorInfo(); mi.Size=Marshal.SizeOf(typeof(MonitorInfo));
+        IntPtr w=e.Window;
+        expanded=null;
+        if(Pid(w)!=e.Owner || MonitorFromWindow(w,0)!=e.Monitor || !IsZoomed(w) || IsIconic(w) ||
+           !GetMonitorInfo(e.Monitor,ref mi) || !Covers(mi.Work,e.Work)) return;
+        if(w==focus && IsWindowVisible(w)) { expanded=e; return; }
+        Rect current;
+        if(GetWindowRect(w,out current) && Covers(current,e.After)) Resize(w,e.Before);
     }
     sealed class ScreenState {
-        public IntPtr Bar,Video;
+        public IntPtr Bar,App;
         public bool Covered,BarAbove;
     }
-    static Dictionary<IntPtr,ScreenState> Scan() {
+    static Dictionary<IntPtr,ScreenState> Scan(IntPtr focus) {
         var screens=new Dictionary<IntPtr,ScreenState>();
         EnumWindows(delegate(IntPtr w,IntPtr ignored) {
             if(!IsWindowVisible(w) || IsIconic(w)) return true;
             string c=Class(w);
             bool bar=IsBar(c);
-            if(!bar && (c=="WorkerW" || c=="Progman" || (GetWindowLong(w,-20)&0x08000020)!=0)) return true;
+            int exStyle=GetWindowLong(w,-20);
+            if(!bar && (c=="WorkerW" || c=="Progman" || c=="MultitaskingViewFrame" ||
+               (exStyle&0x08000020)!=0 || (w!=focus && (exStyle&0x80)!=0))) return true;
             IntPtr m=MonitorFromWindow(w,0);
             if(m==IntPtr.Zero) return true;
             ScreenState s;
@@ -126,22 +160,22 @@ internal static class FullscreenTaskbar {
             if(!GetMonitorInfo(m,ref mi)) return true;
             Rect r;
             if(DwmGetWindowAttribute(w,9,out r,16)!=0 && !GetWindowRect(w,out r)) return true;
-            // A maximized window on top of a background video must keep its taskbar.
-            if(!Covers(r,mi.Bounds)) {
-                if(Covers(r,mi.Work) || IsZoomed(w)) s.Covered=true;
-                return true;
-            }
+            bool full=Covers(r,mi.Bounds);
+            bool work=Covers(r,mi.Work);
+            if(!full && !work && !IsZoomed(w) && w!=focus) return true;
             s.Covered=true;
-            bool framed=IsZoomed(w) && (GetWindowLong(w,-16)&0x00C00000)==0x00C00000;
-            if(IsPlayer(Image(Pid(w)),r,mi.Bounds,framed)) {
-                s.Video=w;
-                s.BarAbove=s.Bar!=IntPtr.Zero;
-            }
+            if(!full && (!work || w!=focus || !IsZoomed(w))) return true;
+            string app=Image(Pid(w));
+            if(ShellApps.Contains(app) || (app.Equals("explorer",StringComparison.OrdinalIgnoreCase)
+               && c!="CabinetWClass" && c!="ExploreWClass")) return true;
+            if(!full && (!Discord.Contains(app) || !ExtendDiscord(w,m,r,mi))) return true;
+            s.App=w;
+            s.BarAbove=s.Bar!=IntPtr.Zero;
             return true;
         },IntPtr.Zero);
         return screens;
     }
-    // Only change stacking order, never visibility, size, focus, transparency,
+    // Only change taskbar stacking order, never visibility, size, focus, transparency,
     // the work area, or the user's global taskbar auto-hide preference.
     const uint PositionFlags=0x4000|0x0200|0x0010|0x0002|0x0001;
     static readonly Dictionary<IntPtr,uint> Lowered=new Dictionary<IntPtr,uint>();
@@ -156,8 +190,7 @@ internal static class FullscreenTaskbar {
     static bool ShellInUse(IntPtr w) {
         string c=Class(w);
         if(IsBar(c) || c=="NotifyIconOverflowWindow" || c=="Shell_NotifyIconOverflowWindow" || c=="TaskListThumbnailWnd") return true;
-        string app=Image(Pid(w));
-        return app=="StartMenuExperienceHost" || app=="SearchHost" || app=="ShellExperienceHost" || app=="ShellHost";
+        return ShellApps.Contains(Image(Pid(w)));
     }
     static bool Refresh() {
         IntPtr focus=GetForegroundWindow();
@@ -168,19 +201,21 @@ internal static class FullscreenTaskbar {
         var windows=new HashSet<IntPtr>();
         if(focus!=IntPtr.Zero) { watch.Add(Pid(focus)); windows.Add(focus); }
         bool active=false;
-        if(manual && !ShellInUse(focus)) foreach(var pair in Scan()) {
+        bool allowed=manual && focus!=IntPtr.Zero && !ShellInUse(focus);
+        RestoreDiscord(allowed ? focus : IntPtr.Zero);
+        if(allowed) foreach(var pair in Scan(focus)) {
             var s=pair.Value;
-            if(s.Video==IntPtr.Zero) continue;
+            if(s.App==IntPtr.Zero) continue;
             active=true;
-            watch.Add(Pid(s.Video)); windows.Add(s.Video);
+            watch.Add(Pid(s.App)); windows.Add(s.App);
             if(s.Bar==IntPtr.Zero) continue;
             keep.Add(s.Bar);
             if(!s.BarAbove) continue;
             bool wasTop=Top(s.Bar);
             uint owner=Pid(s.Bar);
-            if(owner!=0 && IsBar(Class(s.Bar)) && IsWindowVisible(s.Video) &&
-               MonitorFromWindow(s.Video,0)==pair.Key && MonitorFromWindow(s.Bar,0)==pair.Key &&
-               SetWindowPos(s.Bar,s.Video,0,0,0,0,PositionFlags) && wasTop)
+            if(owner!=0 && IsBar(Class(s.Bar)) && IsWindowVisible(s.App) &&
+               MonitorFromWindow(s.App,0)==pair.Key && MonitorFromWindow(s.Bar,0)==pair.Key &&
+               SetWindowPos(s.Bar,s.App,0,0,0,0,PositionFlags) && wasTop)
                 Lowered[s.Bar]=owner;
         }
         RestoreExcept(keep);
@@ -191,10 +226,11 @@ internal static class FullscreenTaskbar {
     static readonly Dictionary<uint,IntPtr> LocationHooks=new Dictionary<uint,IntPtr>();
     static HashSet<IntPtr> Windows=new HashSet<IntPtr>();
     static readonly System.Diagnostics.Stopwatch Clock=System.Diagnostics.Stopwatch.StartNew();
-    static long due;
+    static long due,nextMove;
     static void OnEvent(IntPtr hook,uint evt,IntPtr w,int obj,int child,uint tid,uint time) {
         if(evt==0x800B && (obj!=0 || child!=0 || !Windows.Contains(w))) return;
-        due=Math.Min(due,Clock.ElapsedMilliseconds+80);
+        long now=Clock.ElapsedMilliseconds;
+        due=Math.Min(due,evt==0x800B ? Math.Max(nextMove,now) : now);
     }
     static void WatchWindows(HashSet<uint> watch,HashSet<IntPtr> windows) {
         Windows=windows;
@@ -202,7 +238,7 @@ internal static class FullscreenTaskbar {
             UnhookWinEvent(LocationHooks[p]); LocationHooks.Remove(p);
         }
         foreach(uint p in watch) if(p!=0 && !LocationHooks.ContainsKey(p)) {
-            // Out-of-context position notifications for the focused window and active players only.
+            // Only watch position changes for focused and fullscreen windows.
             IntPtr hook=SetWinEventHook(0x800B,0x800B,IntPtr.Zero,Callback,p,0,2);
             if(hook!=IntPtr.Zero) LocationHooks.Add(p,hook);
         }
@@ -229,7 +265,8 @@ internal static class FullscreenTaskbar {
                             due=long.MaxValue;
                             bool active=Refresh();
                             // Recheck shell stacking while fullscreen. Sleep indefinitely otherwise.
-                            long delay=settle ? 450 : active ? 2000 : -1;
+                            nextMove=Clock.ElapsedMilliseconds+32;
+                            long delay=settle ? 150 : active ? 2000 : -1;
                             if(delay>=0) due=Math.Min(due,Clock.ElapsedMilliseconds+delay);
                             settle=false;
                             ready.Set();
@@ -250,6 +287,7 @@ internal static class FullscreenTaskbar {
                 } finally {
                     foreach(var hook in hooks) if(hook!=IntPtr.Zero) UnhookWinEvent(hook);
                     foreach(var hook in LocationHooks.Values) UnhookWinEvent(hook);
+                    RestoreDiscord(IntPtr.Zero);
                     RestoreExcept(null);
                     ready.Reset();
                 }
@@ -263,7 +301,7 @@ internal static class FullscreenTaskbar {
 $script:HelperName='Fullscreen'
 $script:DefaultOn=$true
 $script:HelperRefs=$null
-$script:HelperDescription='Keep the taskbar behind fullscreen video on each monitor. Turn off in PC Tuner > Themes.'
+$script:HelperDescription='Keep the taskbar behind fullscreen apps and maximized Discord. Turn off in PC Tuner > Themes.'
 . (Join-Path $PSScriptRoot 'GameReady.Helper.ps1')
 function Get-GRHelperSource { Get-GRFullscreenSource }
 function Get-GRFullscreenState { Get-GRHelperState }
