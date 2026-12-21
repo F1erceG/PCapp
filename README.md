@@ -34,7 +34,9 @@ Every theme uses the same transparency settings for the taskbar, Start, notifica
 - **Preview everything** lists proposed moves and additional folder colors. It uses Windows library paths, including relocated folders. Document and media sorting is opt-in. Confirm the selected actions and use **Undo last** to reverse the last run.
 - **Find duplicates** compares local files in Desktop, Documents, Downloads, Pictures, Music and Videos by size and SHA-256. Review matches before recycling. Hidden, offline, linked and protected paths may be skipped.
 
-Windows may display thumbnails or app-provided icons instead of extension icons. Reopen Explorer or sign out if Windows caches an older view. PC Tuner leaves default apps, executable icons and shortcut targets intact.
+Windows may display thumbnails or app-provided icons instead of extension icons. Reopen Explorer or sign out if Windows caches an older view. PC Tuner leaves explicit default apps, executable icons and shortcut targets intact.
+
+On launch, PC Tuner checks common document and text types for an automatic ChatGPT association. When ChatGPT is the only registered handler and no default is set, PC Tuner adds the Windows app picker for Office formats or offers Notepad for text. This applies to existing files and new downloads. Choose an installed editor and select **Always** to set a default. No documents are opened or uploaded.
 
 ## Updates and privacy
 

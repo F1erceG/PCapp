@@ -1,5 +1,10 @@
 # Release history
 
+## v1.0.8 (2026-12-21)
+
+- On launch, PC Tuner checks for document types that Windows sends to ChatGPT because it is the only registered handler. It restores the app picker for affected Office documents and offers Notepad for plain text.
+- Existing default apps, explicit choices and document contents stay intact. The repair installs no software.
+
 ## v1.0.7 (2026-12-19)
 
 - Maximized Discord follows the same taskbar rules as other desktop apps. The active window fits below a top taskbar or above a bottom taskbar, even when Windows still reserves the opposite edge.

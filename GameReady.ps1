@@ -619,7 +619,14 @@ $ui.LenovoOpenBtn.Add_Click({
 . (Join-Path $here 'GameReady.MainUI.ps1')
 . (Join-Path $here 'GameReady.OrganizeUI.ps1')
 . (Join-Path $here 'GameReady.ThemesUI.ps1')
-if (-not $selfTest -and $isAdmin) { Repair-GRExplorerGlass; Update-GRThemeStatus }
+if (-not $selfTest -and $isAdmin) {
+    Repair-GRExplorerGlass
+    Update-GRThemeStatus
+    try {
+        Import-Module (Join-Path $here 'GameReady.FileIcons.psm1') -DisableNameChecking
+        Repair-GRDocumentHandlers | Out-Null
+    } catch { Write-GRLog "DOCUMENTS repair unavailable - $_" | Out-Null }
+}
 $window.Title = 'PC Tuner ' + [IO.File]::ReadAllText((Join-Path $here VERSION)).Trim()
 if ($UpdateFailed) { $window.Title += '   |   Update failed. Retrying next launch. See Log.' }
 

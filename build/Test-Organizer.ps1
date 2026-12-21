@@ -127,6 +127,32 @@ try {
         if ((Set-GRFileIcons Aurora) -ne 48) { throw 'Independent file icon edit lost' }
         if ((Restore-GRFileIcons) -ne 48 -or $script:registry.pdf.Value -ne 'my-pdf.ico') { throw 'File icon restore' }
         Write-Host 'PASS 49 file types, reapply, shared icons and independent user edits'
+        $script:added = @{}
+        function Get-DocumentRegistration($extension) {
+            if ($script:added.ContainsKey($extension)) { return }
+            $item = @{ Id='AppXTest'; App='OpenAI.Codex_2p2nqsd0c76g0!App'; Chosen=$false; Default='' }
+            switch ($extension) {
+                'docx' { return $item }
+                'tsv' { return $item }
+                'txt' { $item.Chosen=$true; return $item }
+                'xlsx' { $item.Default='Excel.Sheet.12'; return $item }
+                'xls' { $item.App='Example.Editor_test!App'; return $item }
+                'pptx' { return $item }
+            }
+        }
+        function Get-EffectiveDocumentHandler($extension) {
+            if ($script:added.ContainsKey($extension)) { return 'Unknown' }
+            if ($extension -eq 'pptx') { return 'PowerPoint.Show.12' }
+            'AppXTest'
+        }
+        function Add-DocumentAlternative($extension,$alternative) {
+            $script:added[$extension]=$alternative
+            $true
+        }
+        if ((Repair-GRDocumentHandlers) -ne 2 -or $script:added.docx -ne 'Unknown' -or
+            $script:added.tsv -ne 'Applications\notepad.exe') { throw 'Incorrect document repair' }
+        if ((Repair-GRDocumentHandlers) -ne 0 -or $script:added.Count -ne 2) { throw 'Duplicate or unrelated document repair' }
+        Write-Host 'PASS automatic document repair, explicit defaults, existing editors and repeat launch'
     } $code
 
     $explorer = Import-Module "$code\GameReady.Explorer.psm1" -DisableNameChecking -PassThru

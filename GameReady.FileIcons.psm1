@@ -1,5 +1,5 @@
-# Per-user extension icons only. Never change an application, a ProgID, UserChoice,
-# an Open command, a thumbnail provider or the contents of any document.
+# Per-user extension icons and a narrow repair for documents with no editor.
+# Leave default values, UserChoice, open commands and documents untouched.
 Import-Module (Join-Path $PSScriptRoot 'GameReady.Icons.psm1') -DisableNameChecking
 Import-Module (Join-Path $PSScriptRoot 'GameReady.Core.psm1') -DisableNameChecking
 
@@ -175,4 +175,82 @@ function Set-GRFileIcons {
 
 function Restore-GRFileIcons { Invoke-FileIconUpdate -Restore }
 
-Export-ModuleMember -Function Set-GRFileIcons, Restore-GRFileIcons
+function Get-DocumentRegistration([string]$Extension) {
+    # Windows can silently pick the only registered handler. Leave explicit
+    # choices, existing editors and all unrelated registrations alone.
+    $ext = ".$Extension"
+    $classes = [Microsoft.Win32.Registry]::ClassesRoot
+    $list = $classes.OpenSubKey("$ext\OpenWithProgids")
+    if (-not $list) { return }
+    try { $ids = @($list.GetValueNames()) } finally { $list.Dispose() }
+    if ($ids.Count -ne 1 -or $ids[0] -notmatch '^AppX[a-z0-9]+$') { return }
+    $id = $ids[0]
+    $app = [Microsoft.Win32.Registry]::GetValue("HKEY_CLASSES_ROOT\$id\Application",'AppUserModelId','')
+    $default = [Microsoft.Win32.Registry]::GetValue("HKEY_CLASSES_ROOT\$ext",'','')
+    $chosen = $false
+    $choices = "Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$ext"
+    foreach ($sub in 'UserChoice','UserChoiceLatest') {
+        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("$choices\$sub")
+        if ($key) { $key.Dispose(); $chosen = $true; break }
+    }
+    [pscustomobject]@{ Id=$id; App=$app; Default=$default; Chosen=$chosen }
+}
+
+function Get-EffectiveDocumentHandler([string]$Extension) {
+    if (-not ('GRDocumentHandler' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+using System.Text;
+public static class GRDocumentHandler {
+    [DllImport("shlwapi.dll", CharSet=CharSet.Unicode)]
+    static extern uint AssocQueryString(uint flags,uint type,string ext,string verb,StringBuilder result,ref uint length);
+    public static string Current(string ext) {
+        uint length=512;
+        var result=new StringBuilder((int)length);
+        return AssocQueryString(0,20,ext,null,result,ref length)==0 ? result.ToString() : "";
+    }
+}
+'@
+    }
+    [GRDocumentHandler]::Current(".$Extension")
+}
+
+function Get-DocumentFallback([string]$Extension) {
+    $reg = Get-DocumentRegistration $Extension
+    if (-not $reg -or $reg.Chosen -or $reg.Default) { return }
+    if ($reg.App -notmatch '^OpenAI\.(Codex|ChatGPT)_2p2nqsd0c76g0!') { return }
+    if ((Get-EffectiveDocumentHandler $Extension) -ne $reg.Id) { return }
+    if ($Extension -in 'txt','text','log','md','csv','tsv') { return 'Applications\notepad.exe' }
+    'Unknown'
+}
+
+function Add-DocumentAlternative([string]$Extension,[string]$Alternative) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$script:Classes\.$Extension\OpenWithProgids")
+    try {
+        if ($key.GetValueNames() -contains $Alternative) { return $false }
+        $key.SetValue($Alternative,[byte[]]@(),[Microsoft.Win32.RegistryValueKind]::None)
+        $true
+    } finally { $key.Dispose() }
+}
+
+function Repair-GRDocumentHandlers {
+    $ErrorActionPreference = 'Stop'
+    $changed = @()
+    foreach ($ext in 'doc','docx','ppt','pptx','xls','xlsm','xlsx','txt','text','log','md','csv','tsv') {
+        try {
+            $alternative = Get-DocumentFallback $ext
+            if ($alternative -and (Add-DocumentAlternative $ext $alternative)) { $changed += ".$ext" }
+        } catch { Write-GRLog "DOCUMENTS skipped .$ext - $($_.Exception.Message)" | Out-Null }
+    }
+    if ($changed.Count) {
+        Send-IconChange
+        foreach ($ext in $changed) {
+            $handler = Get-EffectiveDocumentHandler $ext.TrimStart('.')
+            $result = if ($handler -eq 'Unknown') { 'Windows app picker' } else { 'check Windows default apps' }
+            Write-GRLog "DOCUMENTS $ext - $result" | Out-Null
+        }
+    }
+    $changed.Count
+}
+
+Export-ModuleMember -Function Set-GRFileIcons, Restore-GRFileIcons, Repair-GRDocumentHandlers

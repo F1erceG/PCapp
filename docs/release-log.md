@@ -1,5 +1,9 @@
 # Verification log
 
+## PC Tuner 1.0.8
+
+Document repair tests cover a single automatic ChatGPT handler, text and Office alternatives, explicit choices, existing editors and repeated launches. The check uses file extensions without opening documents.
+
 ## PC Tuner 1.0.7
 
 Simulated window tests cover top and bottom taskbars, stale work areas, maximized Discord, ordinary desktop apps, user dragging, fullscreen playback, borderless games and taskbar restoration on two displays.

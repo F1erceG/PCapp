@@ -37,6 +37,11 @@ moving files. Restore icons & order reverses these changes. Explorer may show
 thumbnails or default-app icons for some file types. Reopen folder windows
 or sign out if Windows caches an old icon or view.
 
+On launch, PC Tuner checks whether Windows is opening documents in ChatGPT
+because it is the only registered app. For affected types without a default,
+it restores the app picker or offers Notepad for text. Choose an installed
+editor and select Always to remember it. PC Tuner leaves your choices intact.
+
 Preview everything plans file moves and additional folder colors. Select
 the items to apply. Undo last reverses the last organize run. Find duplicates
 checks the content of local library files. Review each match before cleanup.
